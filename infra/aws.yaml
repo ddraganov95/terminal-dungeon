@@ -157,10 +157,10 @@ Resources:
             darkMode:
               error: {backgroundColor: "121826ff", borderColor: "ef4444ff"}
         componentClasses:
-          # The game uses 4, but its buttons are taller, so 4 looks rounder here.
-          buttons: {borderRadius: 2}
+          # The game uses 4. Cognito's thicker outline makes a button look sharper.
+          buttons: {borderRadius: 5}
           input:
-            borderRadius: 2
+            borderRadius: 4
             darkMode:
               defaults: {backgroundColor: "0b0f19ff", borderColor: "374151ff"}
               placeholderColor: "9ca3afff"
