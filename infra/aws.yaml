@@ -13,7 +13,7 @@ Description: Terminal Dungeon - one game server, its database and its logins
 Parameters:
   GitHubSubject:
     Type: String
-    Default: repo:ddraganov95@145489150/unnamed-game@1340692100:ref:refs/heads/main
+    Default: repo:ddraganov95@145489150/terminal-dungeon@1340692100:ref:refs/heads/main
     Description: The GitHub token subject allowed to deploy (this repository, main only)
   # Pinned, so an update replaces the server only when this value is changed.
   ImageId:
@@ -447,7 +447,7 @@ Resources:
                   export COGNITO_CLIENT_ID=${GameClient}
                   aws ecr get-login-password --region ${AWS::Region} | docker login -u AWS --password-stdin $registry
                 - |
-                  curl -fsS -o compose.new.yaml https://raw.githubusercontent.com/ddraganov95/unnamed-game/{{ sha }}/compose.prod.yaml
+                  curl -fsS -o compose.new.yaml https://raw.githubusercontent.com/ddraganov95/terminal-dungeon/{{ sha }}/compose.prod.yaml
                   docker compose -f compose.new.yaml pull -q
                   # Before the swap: a failed migration leaves the old version running.
                   docker compose -f compose.new.yaml run --rm -T migrate
