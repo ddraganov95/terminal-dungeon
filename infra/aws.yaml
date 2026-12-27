@@ -110,12 +110,71 @@ Resources:
       Domain: !Ref LoginPrefix
       ManagedLoginVersion: 2
 
+  # The colours of web/style.css. Cognito can't change the font, so the title is
+  # an image: an SVG with the text TERMINAL DUNGEON.
   LoginPagesStyle:
     Type: AWS::Cognito::ManagedLoginBranding
     Properties:
       UserPoolId: !Ref Users
       ClientId: !Ref GameClient
-      UseCognitoProvidedValues: true
+      Assets:
+        - Category: FORM_LOGO
+          ColorMode: DARK
+          Extension: SVG
+          Bytes: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgNjAiIHdpZHRoPSIyNDAiIGhlaWdodD0iNjAiPjx0ZXh0IHg9IjEyMCIgeT0iMzciIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtZmFtaWx5PSInQ291cmllciBOZXcnLCBDb3VyaWVyLCBtb25vc3BhY2UiIGZvbnQtc2l6ZT0iMjAiIGZvbnQtd2VpZ2h0PSJib2xkIiBsZXR0ZXItc3BhY2luZz0iMS41IiBmaWxsPSIjZmZmZmZmIj5URVJNSU5BTCBEVU5HRU9OPC90ZXh0Pjwvc3ZnPg==
+      Settings:
+        categories:
+          global: {colorSchemeMode: DARK}
+        components:
+          pageBackground:
+            image: {enabled: false}
+            darkMode: {color: "0b0f19ff"}
+          form:
+            borderRadius: 8
+            logo: {enabled: true, location: CENTER, position: TOP, formInclusion: IN}
+            darkMode: {backgroundColor: "121826ff", borderColor: "1f2937ff"}
+          pageText:
+            darkMode: {headingColor: "ffffffff", bodyColor: "f3f4f6ff", descriptionColor: "9ca3afff"}
+          primaryButton:
+            darkMode:
+              defaults: {backgroundColor: "1f2937ff", textColor: "f3f4f6ff"}
+              hover: {backgroundColor: "374151ff", textColor: "f3f4f6ff"}
+              active: {backgroundColor: "374151ff", textColor: "60a5faff"}
+              disabled: {backgroundColor: "121826ff", borderColor: "1f2937ff"}
+          secondaryButton:
+            darkMode:
+              defaults: {backgroundColor: "121826ff", borderColor: "4b5563ff", textColor: "f3f4f6ff"}
+              hover: {backgroundColor: "374151ff", borderColor: "60a5faff", textColor: "f3f4f6ff"}
+              active: {backgroundColor: "374151ff", borderColor: "60a5faff", textColor: "60a5faff"}
+          idpButton:
+            standard:
+              darkMode:
+                defaults: {backgroundColor: "121826ff", borderColor: "4b5563ff", textColor: "f3f4f6ff"}
+                hover: {backgroundColor: "374151ff", borderColor: "60a5faff", textColor: "f3f4f6ff"}
+                active: {backgroundColor: "374151ff", borderColor: "60a5faff", textColor: "60a5faff"}
+          alert:
+            borderRadius: 4
+            darkMode:
+              error: {backgroundColor: "121826ff", borderColor: "ef4444ff"}
+        componentClasses:
+          buttons: {borderRadius: 4}
+          input:
+            borderRadius: 4
+            darkMode:
+              defaults: {backgroundColor: "0b0f19ff", borderColor: "374151ff"}
+              placeholderColor: "9ca3afff"
+          inputLabel:
+            darkMode: {textColor: "9ca3afff"}
+          inputDescription:
+            darkMode: {textColor: "9ca3afff"}
+          focusState:
+            darkMode: {borderColor: "60a5faff"}
+          divider:
+            darkMode: {borderColor: "1f2937ff"}
+          link:
+            darkMode:
+              defaults: {textColor: "60a5faff"}
+              hover: {textColor: "f3f4f6ff"}
 
   # No client secret: the game uses PKCE, so there is nothing to keep safe.
   GameClient:
