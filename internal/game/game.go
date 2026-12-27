@@ -504,7 +504,7 @@ func (game *Game) Validate(playerid string) error {
 		return fmt.Errorf("Game has ended")
 	}
 	if game.State == StateGameOver {
-		return fmt.Errorf("Game is over!")
+		return fmt.Errorf("Game is over")
 	}
 	if err := game.ValidateSpace(); err != nil {
 		return err
@@ -523,7 +523,7 @@ func (game *Game) ValidateSpace() error {
 }
 func (game *Game) ValidatePlayer(playerid string) error {
 	if player, exist := game.GetPlayerByID(playerid); exist && !player.IsAlive() {
-		return fmt.Errorf("Failed to join game. Player: %s is dead", playerid)
+		return fmt.Errorf("player %s is dead", playerid)
 	}
 	return nil
 }

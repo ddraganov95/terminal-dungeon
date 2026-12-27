@@ -38,7 +38,7 @@ func (server *Server) InitializeConnection(g *game.Game, username string) error 
 func (server *Server) RegisterPlayer(g *game.Game, playerID string, conn *GameWSConnection) error {
 	userID, err := uuid.Parse(conn.UserID)
 	if err != nil {
-		return errors.New("Invalid user ID format in session")
+		return errors.New("invalid user ID format in session")
 	}
 	userConfig, err := server.db.FetchUserConfiguration(conn.Ctx, userID)
 	if err != nil {

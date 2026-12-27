@@ -87,7 +87,7 @@ jobs:
   # Only for commits on main that passed every blocking job.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [checks, test, integration, docker]
+    needs: [checks, test, integration, docker, analysis]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -154,11 +154,11 @@ jobs:
         with:
           go-version-file: go.mod
       - name: staticcheck
-        continue-on-error: true
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags "integration faultinject" ./...
+      # G104 (ignored errors) is mostly Close and writes to clients that left.
+      # G404 (math/rand) is fine for level generation. Other exceptions are #nosec
+      # comments with a reason.
       - name: gosec
-        continue-on-error: true
-        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -quiet ./...
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -quiet -nosec-require-rules -nosec-require-justification -exclude=G104 -exclude-rules='internal/game/level\.go:G404' ./...
       - name: govulncheck
-        continue-on-error: true
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

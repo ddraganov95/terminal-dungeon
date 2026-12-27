@@ -173,7 +173,7 @@ func NewServerWithDB(ctx context.Context, database *db.Database, config ServerCo
 		achievementCat: catalog,
 		serverConfig:   config,
 	}
-	go srv.dbWriteWorker()
+	go srv.dbWriteWorker() // #nosec G118 -- must outlive ctx to finish queued writes on shutdown
 	game.InitGameRegistries()
 	events := []string{"achievement_unlocked", "global_chat"}
 	go database.ListenToDBEvents(ctx, events, func(channel, payload string) {
@@ -225,8 +225,9 @@ func (server *Server) FindGameByPlayerId(playerId string) (*game.Game, bool) {
 func (s *Server) Run(ctx context.Context) error {
 	port := fmt.Sprintf(":%s", s.serverConfig.Port)
 	s.httpServer = &http.Server{
-		Addr:    port,
-		Handler: s.Handler(),
+		Addr:              port,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second, // drops clients that never finish their request
 	}
 
 	shutdownDone := make(chan struct{})
