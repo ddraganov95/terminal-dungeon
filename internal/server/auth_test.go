@@ -301,3 +301,17 @@ func TestWebSocketRefusesOtherSites(t *testing.T) {
 		}
 	}
 }
+
+// Without this header browsers guess how long to keep a file, and after a
+// deploy they run an old lobby.js with the new page.
+func TestStaticFilesAreRevalidated(t *testing.T) {
+	env := newTestEnv(t)
+	resp, err := http.Get(env.ts.URL + "/lobby.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if got := resp.Header.Get("Cache-Control"); got != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", got)
+	}
+}

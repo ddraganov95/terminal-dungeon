@@ -202,7 +202,13 @@ func (srv *Server) RegisterRoutes(webDir string) {
 	srv.Mux.HandleFunc("GET /api/leaderboard", srv.HandleLeaderboard)
 	srv.Mux.HandleFunc("/ws", srv.requirePlayer(srv.HandleWebSocket))
 	srv.Mux.HandleFunc("/ws/global-chat", srv.requirePlayer(srv.HandleLobbyChatWS))
-	srv.Mux.Handle("/", http.FileServer(http.Dir(webDir)))
+	files := http.FileServer(http.Dir(webDir))
+	srv.Mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Browsers must ask whether a file changed (a 304 if not). Otherwise they
+		// can combine a new page with an old script after a deploy.
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	})
 }
 
 func (server *Server) FindGameById(gameId uuid.UUID) (*game.Game, bool) {
