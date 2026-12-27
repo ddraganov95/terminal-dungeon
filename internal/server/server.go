@@ -147,6 +147,8 @@ func NewServerWithDB(ctx context.Context, database *db.Database, config ServerCo
 
 	srv := &Server{
 		Upgrader: websocket.Upgrader{
+			// Frames shrink about 25 times, and AWS bills outgoing traffic.
+			EnableCompression: true,
 			CheckOrigin: func(r *http.Request) bool {
 				return true
 			},
