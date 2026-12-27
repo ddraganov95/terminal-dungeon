@@ -62,22 +62,6 @@ func InitXpTable() {
 	}
 }
 
-func (h *Health) TakeDamage(amount int) {
-	h.CurrentHealth -= amount
-	if h.CurrentHealth < 0 {
-		h.CurrentHealth = 0
-	}
-}
-func (h *Health) HealToFull() {
-	h.CurrentHealth = h.MaxHealth
-}
-func CreateHealth(maxHealth int) Health {
-	return Health{
-		CurrentHealth: maxHealth,
-		MaxHealth:     maxHealth,
-	}
-}
-
 // startPlayTime marks the player as connected from now (no-op if already).
 func (player *Player) startPlayTime() {
 	if player.playStart.IsZero() {
@@ -87,10 +71,8 @@ func (player *Player) startPlayTime() {
 
 // stopPlayTime closes the current connected stretch.
 func (player *Player) stopPlayTime() {
-	if !player.playStart.IsZero() {
-		player.playedTime += time.Since(player.playStart)
-		player.playStart = time.Time{}
-	}
+	player.playedTime = player.PlayTime()
+	player.playStart = time.Time{}
 }
 
 // PlayTime is the total time the player has been connected in this game.
@@ -115,12 +97,12 @@ func (player *Player) TakeUnsavedSummary() PlayerSessionSummary {
 	player.saved = cur
 
 	delta := cur
-	delta.SessionDuration = cur.SessionDuration - prev.SessionDuration
-	delta.LevelsCompleted = cur.LevelsCompleted - prev.LevelsCompleted
-	delta.EnemiesKilled = cur.EnemiesKilled - prev.EnemiesKilled
-	delta.XPGained = cur.XPGained - prev.XPGained
-	delta.DamageDealt = cur.DamageDealt - prev.DamageDealt
-	delta.DamageTaken = cur.DamageTaken - prev.DamageTaken
+	delta.SessionDuration -= prev.SessionDuration
+	delta.LevelsCompleted -= prev.LevelsCompleted
+	delta.EnemiesKilled -= prev.EnemiesKilled
+	delta.XPGained -= prev.XPGained
+	delta.DamageDealt -= prev.DamageDealt
+	delta.DamageTaken -= prev.DamageTaken
 	// Deaths is 0/1 for "dead right now"; count a death only once.
 	delta.Deaths = max(0, cur.Deaths-prev.Deaths)
 	return delta
@@ -162,10 +144,6 @@ func (game *Game) GenerateSummary() GameSummary {
 }
 func GetSummaryLines(summary PlayerSessionSummary, quitKey string) []string {
 	duration := summary.SessionDuration.Truncate(time.Second).String()
-	if quitKey == "" {
-		quitKey = "Q"
-	}
-
 	return []string{
 		"+--------------------------------------------------------+",
 		"|                     Level Complete                     |",
@@ -190,10 +168,6 @@ func GetSummaryLines(summary PlayerSessionSummary, quitKey string) []string {
 
 func GetGameOverSummaryLines(summary PlayerSessionSummary, quitKey string) []string {
 	duration := summary.SessionDuration.Truncate(time.Second).String()
-	if quitKey == "" {
-		quitKey = "Q"
-	}
-
 	return []string{
 		"+--------------------------------------------------+",
 		"|                    GAME OVER                     |",

@@ -32,8 +32,6 @@ func emptyCatalog() *AchievementCatalog {
 // player spawn points, so tests control every other entity.
 func newEmptyLevel() *Level {
 	level := InitializeLevel()
-	level.InitializeField()
-	level.InitializeWalls()
 	level.PlayerSpawnPoints = []Position{{X: 10, Y: 10}, {X: 20, Y: 10}, {X: 30, Y: 10}}
 	return level
 }
@@ -48,10 +46,7 @@ func newTestGame(t *testing.T) *Game {
 
 func newTestGameWithCatalog(t *testing.T, catalog *AchievementCatalog) *Game {
 	t.Helper()
-	g := InitializeGame()
-	g.GameId = uuid.NewV7()
-	g.GlobalChat = make(chan string, MaxChatHistory)
-	g.AchievementEngine = NewAchievementEngine(catalog, g.DestroyChan, g.ServerEventChan)
+	g := CreateGame(uuid.NewV7(), catalog)
 	g.Level = newEmptyLevel()
 	g.EnemiesSpawned = 0
 	return g
@@ -99,9 +94,7 @@ func addWallAt(g *Game, pos Position) {
 // press feeds keys to a player and runs one player update (what Tick does
 // for each player after processing inputs).
 func press(g *Game, p *Player, keys ...rune) {
-	for _, k := range keys {
-		p.EnqueueKey(k)
-	}
+	p.KeyQueue = append(p.KeyQueue, keys...)
 	p.UpdatePlayer(g)
 }
 

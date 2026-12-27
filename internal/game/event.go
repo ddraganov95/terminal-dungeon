@@ -9,13 +9,11 @@ const (
 	EventTypeConnect
 	EventTypeDisconnect
 	EventTypeGameDestroy
-	EventTypePlayerQuit
 	EventTypeDeactivateGame
 	EventTypeCopyGame
 	EventTypeGlobalChatMsg
 	EventTypeGameChatMsg
 	EventTypeAchievementUnlocked
-	EventTypeGetNextLevel
 	EventTypeLevelCompleted
 )
 
@@ -42,35 +40,26 @@ type ServerEvent struct {
 }
 
 func (game *Game) ProcessInputs() {
-EventLoop:
 	for {
 		select {
-		case event, ok := <-game.EventChan:
-			if !ok {
-				return
-			}
+		case event := <-game.EventChan:
 			switch event.Type {
 			case EventTypeConnect:
-				err := game.HandlePlayerConnect(event)
-				event.RespChan <- err
+				event.RespChan <- game.HandlePlayerConnect(event)
 			case EventTypeDisconnect:
 				if p, ok := game.GetPlayerByID(event.PlayerID); ok && event.ConnID != 0 && p.ConnID != event.ConnID {
 					slog.Debug("ignoring disconnect of replaced connection", "player_id", event.PlayerID, "conn_id", event.ConnID, "current_conn_id", p.ConnID)
 					break
 				}
 				game.HandlePlayerDisconnect(event.PlayerID, DisconnectReasonSocketClosed)
-			case EventTypePlayerQuit:
-				game.HandlePlayerQuit(event.PlayerID)
 			case EventTypeKey:
 				if receiver, ok := game.GetActivePlayerById(event.PlayerID); ok {
-					receiver.EnqueueKey(event.Key)
+					receiver.KeyQueue = append(receiver.KeyQueue, event.Key)
 					receiver.AFKMinutes = 0
 				}
-			case EventTypeGetNextLevel:
-				game.HandleNextLevel()
 			}
 		default:
-			break EventLoop
+			return
 		}
 	}
 }

@@ -16,16 +16,10 @@ func (effect *HitEffect) GetSymbol() rune {
 }
 func (effect *HitEffect) Update(game *Game) {
 	effect.timer--
-	if effect.IsExpired() {
-		game.Level.RemoveEffect(effect)
+	if effect.timer <= 0 {
+		delete(game.Level.Effects, effect.GetID())
 	}
-}
-func (effect *HitEffect) IsExpired() bool {
-	return effect.timer <= 0
 }
 func (level *Level) AddEffect(effect Effect) {
 	level.Effects[effect.GetID()] = effect
-}
-func (level *Level) RemoveEffect(effect Effect) {
-	delete(level.Effects, effect.GetID())
 }

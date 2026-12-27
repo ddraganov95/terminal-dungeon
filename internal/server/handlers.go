@@ -1,12 +1,11 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +20,13 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func writeJSON(w http.ResponseWriter, r *http.Request, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		requestLogger(r.Context()).Error("failed to encode response", "error", err)
+	}
+}
+
 func (server *Server) handleDBEvent(channel, payload string) {
 	switch channel {
 	case "achievement_unlocked":
@@ -32,13 +38,6 @@ func (server *Server) handleDBEvent(channel, payload string) {
 	}
 }
 func (server *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-
 	userID, playerID := player.UserID, player.PlayerID
 	targetGameID := uuid.NewV7()
 	// Not started yet: if anything below fails the game is just dropped,
@@ -72,21 +71,13 @@ func (server *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request, p
 	server.playerSessions[playerID] = targetGame.GameId
 	server.mu.Unlock()
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(GameResponse{
+	writeJSON(w, r, GameResponse{
 		GameID:      targetGameID.String(),
 		RedirectURL: server.BuildGamePageURL(r, server.buildServerHost(), targetGameID),
 	})
 }
 
 func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-
 	userID, playerID := player.UserID, player.PlayerID
 	parsedID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -99,13 +90,12 @@ func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request, pla
 		http.Error(w, "Game not found", http.StatusNotFound)
 		return
 	}
-	localHost := server.buildServerHost()
-	if localHost != host {
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(GameResponse{
-			GameID:      parsedID.String(),
-			RedirectURL: server.BuildGamePageURL(r, host, parsedID),
-		})
+	response := GameResponse{
+		GameID:      parsedID.String(),
+		RedirectURL: server.BuildGamePageURL(r, host, parsedID),
+	}
+	if host != server.buildServerHost() {
+		writeJSON(w, r, response)
 		return
 	}
 
@@ -133,17 +123,13 @@ func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request, pla
 	server.playerSessions[playerID] = targetGame.GameId
 	server.mu.Unlock()
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(GameResponse{
-		GameID:      parsedID.String(),
-		RedirectURL: server.BuildGamePageURL(r, host, targetGame.GameId),
-	})
+	writeJSON(w, r, response)
 }
 
 func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	parsedUserID, userID, playerID := player.UserID, player.UserID.String(), player.PlayerID
+	playerID := player.PlayerID
 	server.mu.Lock()
-	server.playerUsers[playerID] = parsedUserID
+	server.playerUsers[playerID] = player.UserID
 	server.mu.Unlock()
 	g, ok := server.FindGameByPlayerId(playerID)
 	if !ok {
@@ -151,9 +137,13 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request, pl
 		return
 	}
 
-	if err := server.InitializeConnection(g, playerID); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
+	server.mu.Lock()
+	oldConn, exists := server.activeConns[playerID]
+	delete(server.activeConns, playerID)
+	server.mu.Unlock()
+	if exists {
+		slog.Info("closing old connection for reconnecting player", "player_id", playerID)
+		oldConn.Conn.Close()
 	}
 
 	conn, err := server.Upgrader.Upgrade(w, r, nil)
@@ -161,17 +151,8 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request, pl
 		requestLogger(r.Context()).Info("websocket upgrade failed", "player_id", playerID, "error", err)
 		return
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	newConnection := &GameWSConnection{
-		Conn:     conn,
-		Ctx:      ctx,
-		Cancel:   cancel,
-		UserID:   userID,
-		PlayerID: playerID,
-		ConnID:   server.nextConnID.Add(1),
-	}
-	if err := server.RegisterPlayer(g, playerID, newConnection); err != nil {
+	newConnection := &GameWSConnection{Conn: conn, ConnID: server.nextConnID.Add(1)}
+	if err := server.RegisterPlayer(r.Context(), g, player, newConnection); err != nil {
 		// The upgrade already succeeded, so tell the client why with a close
 		// frame (web/game.js shows the reason in the lobby).
 		reason := err.Error()
@@ -200,7 +181,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request, pl
 }
 
 func (server *Server) HandleLobbyChatWS(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	userID, playerID := player.UserID.String(), player.PlayerID
+	playerID := player.PlayerID
 	// The session may be older than this server process.
 	server.mu.Lock()
 	server.playerUsers[playerID] = player.UserID
@@ -210,17 +191,8 @@ func (server *Server) HandleLobbyChatWS(w http.ResponseWriter, r *http.Request, 
 		requestLogger(r.Context()).Info("lobby chat websocket upgrade failed", "player_id", playerID, "error", err)
 		return
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
 	server.lobbyMu.Lock()
-	chatConn := &ChatWSConnection{
-		Conn:     conn,
-		Ctx:      ctx,
-		Cancel:   cancel,
-		UserID:   userID,
-		PlayerID: playerID,
-		Write:    make(chan string, 50),
-	}
+	chatConn := &ChatWSConnection{Conn: conn, Write: make(chan string, 50)}
 	server.lobbyConns[chatConn] = struct{}{}
 	safe.Go("lobby chat writer", func() {
 		for msg := range chatConn.Write {
@@ -270,8 +242,6 @@ func (server *Server) HandleLobbyChatWS(w http.ResponseWriter, r *http.Request, 
 }
 
 func (server *Server) HandleGetSelf(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	w.Header().Set("Content-Type", "application/json")
-
 	userID, playerID := player.UserID.String(), player.PlayerID
 	userSummary, err := server.db.FetchUserSummary(r.Context(), userID)
 	if err != nil {
@@ -280,17 +250,11 @@ func (server *Server) HandleGetSelf(w http.ResponseWriter, r *http.Request, play
 		return
 	}
 
-	if err := json.NewEncoder(w).Encode(userSummary); err != nil {
-		requestLogger(r.Context()).Error("failed to encode user summary", "user_id", userID, "error", err)
-		http.Error(w, "Failed to encode user data", http.StatusInternalServerError)
-		return
-	}
+	writeJSON(w, r, userSummary)
 	requestLogger(r.Context()).Debug("fetched user summary", "player_id", playerID, "user_id", userSummary.UserID)
 }
 
 func (server *Server) HandleGetSelfAchievements(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	w.Header().Set("Content-Type", "application/json")
-
 	userID := player.UserID
 	achievements, err := server.db.FetchPlayerProgress(r.Context(), userID)
 	if err != nil {
@@ -299,11 +263,7 @@ func (server *Server) HandleGetSelfAchievements(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if err := json.NewEncoder(w).Encode(achievements); err != nil {
-		requestLogger(r.Context()).Error("failed to encode achievements", "user_id", userID, "error", err)
-		http.Error(w, "Failed to encode achievements data", http.StatusInternalServerError)
-		return
-	}
+	writeJSON(w, r, achievements)
 
 	requestLogger(r.Context()).Debug("fetched achievements", "user_id", userID)
 }
@@ -315,8 +275,6 @@ type SelfLeaderboardReponse struct {
 }
 
 func (server *Server) HandleGetSelfLeaderboard(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	w.Header().Set("Content-Type", "application/json")
-
 	userID := player.UserID
 	// Fetch 10 + 1 rows aligned to user's page
 	usersOnLeaderboard, err := server.db.FetchUserLeaderboard(r.Context(), userID, LeaderBoardPageSize)
@@ -326,47 +284,16 @@ func (server *Server) HandleGetSelfLeaderboard(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	currentuser, err := getCurrentUserFromPage(userID, usersOnLeaderboard)
-	if err != nil {
-		requestLogger(r.Context()).Warn("user not found on leaderboard page", "user_id", userID, "error", err)
+	var response SelfLeaderboardReponse
+	i := slices.IndexFunc(usersOnLeaderboard, func(u db.UserLeaderboardView) bool { return u.UserID == userID })
+	if i >= 0 {
+		response.CurrentUser = usersOnLeaderboard[i]
+	} else {
+		requestLogger(r.Context()).Warn("user not found on leaderboard page", "user_id", userID)
 	}
-
-	//page calculation math
-	currentPage := 1
-	if currentuser.Rank > 0 {
-		currentPage = ((currentuser.Rank - 1) / LeaderBoardPageSize) + 1
-	}
-
-	// Check N+1 for pagination
-	hasNext := len(usersOnLeaderboard) > LeaderBoardPageSize
-	hasPrev := currentPage > 1
-
-	if hasNext {
-		usersOnLeaderboard = usersOnLeaderboard[:LeaderBoardPageSize]
-	}
-
-	response := SelfLeaderboardReponse{
-		CurrentUser:           currentuser,
-		CurrentPage:           currentPage,
-		UsersOnPage:           usersOnLeaderboard,
-		NextPageAvailable:     hasNext,
-		PreviousPageAvailable: hasPrev,
-	}
-
-	if err := json.NewEncoder(w).Encode(response); err != nil {
-		requestLogger(r.Context()).Error("failed to encode leaderboard", "user_id", userID, "error", err)
-		http.Error(w, "Failed to encode leaderboard data", http.StatusInternalServerError)
-		return
-	}
+	response.LeaderboardReponse = leaderboardPage(usersOnLeaderboard, max(0, response.CurrentUser.Rank-1)/LeaderBoardPageSize+1)
+	writeJSON(w, r, response)
 	requestLogger(r.Context()).Debug("fetched leaderboard", "user_id", userID)
-}
-func getCurrentUserFromPage(userID uuid.UUID, usersOnLeaderboard []db.UserLeaderboardView) (db.UserLeaderboardView, error) {
-	for i := range usersOnLeaderboard {
-		if usersOnLeaderboard[i].UserID == userID {
-			return usersOnLeaderboard[i], nil
-		}
-	}
-	return db.UserLeaderboardView{}, errors.New("user not found on their leaderboard page")
 }
 
 type LeaderboardReponse struct {
@@ -376,18 +303,18 @@ type LeaderboardReponse struct {
 	PreviousPageAvailable bool                     `json:"PreviousPageAvailable"`
 }
 
+// leaderboardPage expects one row more than fits on the page if there is a next one.
+func leaderboardPage(users []db.UserLeaderboardView, page int) LeaderboardReponse {
+	return LeaderboardReponse{
+		UsersOnPage:           users[:min(len(users), LeaderBoardPageSize)],
+		CurrentPage:           page,
+		NextPageAvailable:     len(users) > LeaderBoardPageSize,
+		PreviousPageAvailable: page > 1,
+	}
+}
+
 func (server *Server) HandleLeaderboard(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	//?page=1 or path value /1)
-	pageStr := r.URL.Query().Get("page")
-	if pageStr == "" {
-		pageStr = r.PathValue("page")
-	}
-	page, err := strconv.Atoi(pageStr)
+	page, err := strconv.Atoi(r.URL.Query().Get("page"))
 	if err != nil || page < 1 {
 		page = 1
 	}
@@ -398,40 +325,9 @@ func (server *Server) HandleLeaderboard(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	hasNext, hasPrev := getPrevNext(usersOnLeaderboard, page, LeaderBoardPageSize)
-	if hasNext {
-		usersOnLeaderboard = usersOnLeaderboard[:LeaderBoardPageSize]
-	}
-	response := LeaderboardReponse{
-		UsersOnPage:           usersOnLeaderboard,
-		CurrentPage:           page,
-		NextPageAvailable:     hasNext,
-		PreviousPageAvailable: hasPrev,
-	}
-
-	//Send JSON
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(response); err != nil {
-		requestLogger(r.Context()).Error("failed to encode leaderboard page", "error", err)
-		http.Error(w, "Failed to encode leaderboard data", http.StatusInternalServerError)
-		return
-	}
-}
-func getPrevNext[T any](paginatedList []T, page int, maxSize int) (bool, bool) {
-	//This method assumes that the list will be generated with page size + 1
-	hasNext := false
-	if len(paginatedList) > maxSize {
-		hasNext = true
-	}
-
-	hasPrev := false
-	if page > 1 {
-		hasPrev = true
-	}
-	return hasNext, hasPrev
+	writeJSON(w, r, leaderboardPage(usersOnLeaderboard, page))
 }
 func (server *Server) HandleGetSelfConfig(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	w.Header().Set("Content-Type", "application/json")
 	userID, playerID := player.UserID, player.PlayerID
 	requestLogger(r.Context()).Debug("fetching user configuration", "user_id", userID, "player_id", playerID)
 
@@ -440,8 +336,7 @@ func (server *Server) HandleGetSelfConfig(w http.ResponseWriter, r *http.Request
 		requestLogger(r.Context()).Error("failed to fetch user configuration", "user_id", userID, "error", err)
 	}
 
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(userConfig)
+	writeJSON(w, r, userConfig)
 }
 
 // Keys hard-coded in game.Player.InitKeybindings (copy game ID, next level,
@@ -453,17 +348,10 @@ var reservedKeybindKeys = map[string]struct{}{
 }
 
 func (server *Server) HandleUpdateSelfConfig(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
-	if r.Method != http.MethodPut {
-		http.Error(w, "Not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
 	userID, playerID := player.UserID, player.PlayerID
 	var userConfig db.UserConfiguration
 
-	err := json.NewDecoder(r.Body).Decode(&userConfig)
-	if err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&userConfig); err != nil {
 		http.Error(w, "Sent config is wrong format", http.StatusBadRequest)
 		return
 	}
@@ -499,12 +387,10 @@ func (server *Server) HandleUpdateSelfConfig(w http.ResponseWriter, r *http.Requ
 
 	requestLogger(r.Context()).Debug("updating user configuration", "user_id", userID, "player_id", playerID)
 
-	err = server.db.UpsertUserConfiguration(r.Context(), userID, userConfig)
-	if err != nil {
+	if err := server.db.UpsertUserConfiguration(r.Context(), userID, userConfig); err != nil {
 		requestLogger(r.Context()).Error("failed to save user configuration", "user_id", userID, "error", err)
 		http.Error(w, "failed to save configuration", http.StatusInternalServerError)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(userConfig)
+	writeJSON(w, r, userConfig)
 }

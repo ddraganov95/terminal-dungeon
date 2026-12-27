@@ -43,17 +43,7 @@ ORDER BY r.rank ASC
 LIMIT $2 + 1;
 `
 
-	rows, err := db.pool.Query(ctx, query, userID, pageSize)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query user leaderboard page: %w", err)
-	}
-	defer rows.Close()
-
-	users, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[UserLeaderboardView])
-	if err != nil {
-		return nil, fmt.Errorf("failed to scan leaderboard rows: %w", err)
-	}
-	return users, nil
+	return db.queryLeaderboard(ctx, query, userID, pageSize)
 }
 func (db *Database) FetchLeaderboardPage(ctx context.Context, pageNum int, pageSize int) ([]UserLeaderboardView, error) {
 	const query = `
@@ -69,17 +59,14 @@ LIMIT $1 OFFSET $2
 ;
 `
 
-	offset := (pageNum - 1) * pageSize
-	fetchLimit := pageSize + 1
-	rows, err := db.pool.Query(ctx, query, fetchLimit, offset)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query user leaderboard page: %w", err)
-	}
-	defer rows.Close()
+	return db.queryLeaderboard(ctx, query, pageSize+1, (pageNum-1)*pageSize)
+}
 
+func (db *Database) queryLeaderboard(ctx context.Context, query string, args ...any) ([]UserLeaderboardView, error) {
+	rows, _ := db.pool.Query(ctx, query, args...) // an error is returned by CollectRows
 	users, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[UserLeaderboardView])
 	if err != nil {
-		return nil, fmt.Errorf("failed to scan leaderboard rows: %w", err)
+		return nil, fmt.Errorf("failed to query leaderboard page: %w", err)
 	}
 	return users, nil
 }

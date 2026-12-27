@@ -76,7 +76,7 @@ func TestDisconnectPayloadCarriesAchievementProgress(t *testing.T) {
 	g := newTestGameWithCatalog(t, c)
 	addPlayerAt(t, g, "alice", Position{X: 5, Y: 5})
 	g.AchievementEngine.LoadPlayerAchievements("alice", freshStates(c))
-	g.AchievementEngine.evaluateEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:goblin", Amount: 1})
+	g.AchievementEngine.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:goblin", Amount: 1})
 
 	g.HandlePlayerDisconnect("alice", DisconnectReasonSocketClosed)
 	evs := drainServerEvents(g)

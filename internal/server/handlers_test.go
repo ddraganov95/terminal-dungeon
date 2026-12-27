@@ -24,29 +24,6 @@ import (
 // Pure helpers (no DB)
 // ---------------------------------------------------------------------------
 
-func TestGetPrevNext(t *testing.T) {
-	next, prev := getPrevNext(make([]int, 11), 1, 10)
-	if !next || prev {
-		t.Errorf("11 rows on page 1: next=%v prev=%v", next, prev)
-	}
-	next, prev = getPrevNext(make([]int, 10), 2, 10)
-	if next || !prev {
-		t.Errorf("10 rows on page 2: next=%v prev=%v", next, prev)
-	}
-}
-
-func TestGetCurrentUserFromPage(t *testing.T) {
-	id := uuid.New()
-	rows := []db.UserLeaderboardView{{UserID: uuid.New(), Rank: 1}, {UserID: id, Rank: 2}}
-	got, err := getCurrentUserFromPage(id, rows)
-	if err != nil || got.Rank != 2 {
-		t.Fatalf("got %+v err=%v", got, err)
-	}
-	if _, err := getCurrentUserFromPage(uuid.New(), rows); err == nil {
-		t.Errorf("missing user should error")
-	}
-}
-
 func TestBuildGamePageURL(t *testing.T) {
 	s := &Server{}
 	id := uuid.MustParse("11111111-1111-1111-1111-111111111111")

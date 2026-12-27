@@ -50,10 +50,10 @@ func TestRemoveEntityOnlyRemovesTarget(t *testing.T) {
 
 func TestGetBlockerAndAttackableAt(t *testing.T) {
 	level := newEmptyLevel()
-	if _, ok := level.GetBlockerAt(Position{X: 0, Y: 0}); !ok {
+	if !level.IsBlocked(Position{X: 0, Y: 0}) {
 		t.Errorf("border wall should block (0,0)")
 	}
-	if _, ok := level.GetBlockerAt(Position{X: 5, Y: 5}); ok {
+	if level.IsBlocked(Position{X: 5, Y: 5}) {
 		t.Errorf("empty tile should not block")
 	}
 	if _, ok := level.GetAttackableAt(Position{X: 0, Y: 0}); ok {
@@ -113,20 +113,7 @@ func TestGetSpawnPoint(t *testing.T) {
 	}
 }
 
-func TestGridDistanceAndBounds(t *testing.T) {
-	cases := []struct {
-		a, b Position
-		want int
-	}{
-		{Position{0, 0}, Position{0, 0}, 0},
-		{Position{0, 0}, Position{3, 1}, 3},
-		{Position{5, 5}, Position{2, 9}, 4},
-	}
-	for _, c := range cases {
-		if got := GridDistance(c.a, c.b); got != c.want {
-			t.Errorf("GridDistance(%v,%v)=%d want %d", c.a, c.b, got, c.want)
-		}
-	}
+func TestPositionInBounds(t *testing.T) {
 	if !IsPositionInBounds(Position{0, 0}) || !IsPositionInBounds(Position{LevelSizeX - 1, LevelSizeY - 1}) {
 		t.Errorf("corners should be in bounds")
 	}
@@ -145,14 +132,14 @@ func TestNewLevelInvariants(t *testing.T) {
 
 		for x := 0; x < LevelSizeX; x++ {
 			for _, y := range []int{0, LevelSizeY - 1} {
-				if _, ok := level.GetBlockerAt(Position{x, y}); !ok {
+				if !level.IsBlocked(Position{x, y}) {
 					t.Fatalf("seed %d: border (%d,%d) not walled", seed, x, y)
 				}
 			}
 		}
 		for y := 0; y < LevelSizeY; y++ {
 			for _, x := range []int{0, LevelSizeX - 1} {
-				if _, ok := level.GetBlockerAt(Position{x, y}); !ok {
+				if !level.IsBlocked(Position{x, y}) {
 					t.Fatalf("seed %d: border (%d,%d) not walled", seed, x, y)
 				}
 			}
@@ -170,7 +157,7 @@ func TestNewLevelInvariants(t *testing.T) {
 			}
 		}
 		for _, sp := range level.PlayerSpawnPoints {
-			if _, blocked := level.GetBlockerAt(sp); blocked {
+			if level.IsBlocked(sp) {
 				t.Fatalf("seed %d: spawn point %v blocked", seed, sp)
 			}
 		}
@@ -195,7 +182,7 @@ func TestSpawnRulesPerLevel(t *testing.T) {
 		return m
 	}
 	l1 := types(GetSpawnRulesForLevel(1))
-	if len(l1) != 1 || l1[EnemyGoblin] != CalculateGoblinsPerLevel(1) {
+	if len(l1) != 1 || l1[EnemyGoblin] != 1 {
 		t.Errorf("level 1 should spawn only goblins, got %v", l1)
 	}
 	l8 := types(GetSpawnRulesForLevel(8))

@@ -46,75 +46,27 @@ const (
 	StateTypingGlobalChat
 )
 
-func (player *Player) MoveUp(game *Game) {
-	if !player.IsAlive() {
-		return
+func (player *Player) move(dir Direction) func(game *Game) {
+	return func(game *Game) {
+		if player.IsAlive() {
+			player.Direction = dir
+			game.Level.TryStep(player, dir)
+		}
 	}
-	player.Direction = Direction{X: 0, Y: -1}
-	nextPosition := Position{X: player.Position.X, Y: player.Position.Y - 1}
-	if nextPosition.Y < 0 {
-		return
-	}
-	if _, ok := game.Level.GetBlockerAt(nextPosition); ok {
-		return
-	}
-	game.Level.MoveEntity(player, nextPosition)
 }
-func (player *Player) MoveDown(game *Game) {
-	if !player.IsAlive() {
-		return
-	}
-	player.Direction = Direction{X: 0, Y: 1}
-	nextPosition := Position{X: player.Position.X, Y: player.Position.Y + 1}
-	if nextPosition.Y >= LevelSizeY {
-		return
-	}
-	if _, ok := game.Level.GetBlockerAt(nextPosition); ok {
-		return
-	}
-	game.Level.MoveEntity(player, nextPosition)
-}
-func (player *Player) MoveLeft(game *Game) {
-	if !player.IsAlive() {
-		return
-	}
-	player.Direction = Direction{X: -1, Y: 0}
-	nextPosition := Position{X: player.Position.X - 1, Y: player.Position.Y}
-	if nextPosition.X < 0 {
-		return
-	}
-	if _, ok := game.Level.GetBlockerAt(nextPosition); ok {
-		return
-	}
-	game.Level.MoveEntity(player, nextPosition)
-}
-func (player *Player) MoveRight(game *Game) {
-	if !player.IsAlive() {
-		return
-	}
-	player.Direction = Direction{X: 1, Y: 0}
-	nextPosition := Position{X: player.Position.X + 1, Y: player.Position.Y}
-	if nextPosition.X >= LevelSizeX {
-		return
-	}
-	if _, ok := game.Level.GetBlockerAt(nextPosition); ok {
-		return
-	}
-	game.Level.MoveEntity(player, nextPosition)
-}
+
 func (player *Player) UpdatePlayer(game *Game) {
 	//Naming is intentional so it doesn't get Updatable interface and doesnt get updated with all the entities
 	//This is made so that we can always process player inputs regardless of game state
 	if player.PlayerState == StateDisconnected {
 		return
 	}
-	keyPresses := player.KeyQueue
 	if player.PlayerState == StatePlaying && player.CurrentAttackSpeed > 0 {
 		player.CurrentAttackSpeed--
 	}
 	// Dispatch each key by the state at that moment: an Enter earlier in the
 	// batch can switch to typing, and later keys must be typed, not run as commands.
-	for _, key := range keyPresses {
+	for _, key := range player.KeyQueue {
 		switch player.PlayerState {
 		case StateDisconnected:
 			player.KeyQueue = nil
@@ -143,54 +95,47 @@ func NewPlayer(id string, keybinds map[string]string) *Player {
 	player := &Player{
 		ID:            id,
 		CurrentHealth: 100, MaxHealth: 100,
-		X: 0, Y: 0,
-		Blocker:              true,
-		EquippedAttack:       AttackBasic,
-		PlayerState:          StatePlaying,
-		PlayerTypingChannel:  StateTypingGameChat,
-		DisplayChan:          make(chan string, 100),
-		PlayerID:             id,
-		SessionStart:         time.Now(),
-		Level:                1,
-		ExperienceVal:        0,
-		NextLevelXP:          XpRequirements[1],
-		MaxMovementSpeed:     3,
-		MaxAttackSpeed:       12,
-		CurrentMovementSpeed: 0,
-		CurrentAttackSpeed:   0,
+		Blocker:          true,
+		EquippedAttack:   AttackBasic,
+		PlayerState:      StatePlaying,
+		DisplayChan:      make(chan string, 100),
+		PlayerID:         id,
+		SessionStart:     time.Now(),
+		Level:            1,
+		NextLevelXP:      XpRequirements[1],
+		MaxMovementSpeed: 3,
+		MaxAttackSpeed:   12,
 	}
 
 	player.UnlockAttacks()
 	player.InitKeybindings(keybinds)
-	player.InitTypingKeybindings()
+	player.TypingKeyBindings = map[rune]func(g *Game){
+		'\r': player.ChangeTypeState,
+		'\b': player.RemoveLastByteMessage,
+		127:  player.RemoveLastByteMessage,
+		' ':  player.ChangePlayerTypingChannel,
+	}
 
 	return player
 }
 func (player *Player) Attack(game *Game) {
-	if !player.IsAlive() {
+	if !player.IsAlive() || player.CurrentAttackSpeed > 0 {
 		return
 	}
-	if player.CurrentAttackSpeed > 0 {
-		return
-	}
-	player.UnlockedAttacks[player.EquippedAttack].Execute(game, player)
+	player.GetEquippedAttack().Execute(game, player)
 	player.CurrentAttackSpeed = player.MaxAttackSpeed
 }
 func (player *Player) GetEquippedAttack() Attack {
 	return player.UnlockedAttacks[player.EquippedAttack]
 }
 func (player *Player) ChangeEquippedAttack(game *Game) {
-	if player.EquippedAttack == len(player.UnlockedAttacks)-1 {
-		player.EquippedAttack = 0
-		return
-	}
-	player.EquippedAttack++
+	player.EquippedAttack = (player.EquippedAttack + 1) % len(player.UnlockedAttacks)
 }
 func (player *Player) GetDirection() Direction {
 	return player.Direction
 }
 func (player *Player) TakeDamage(damage Damage, game *Game) {
-	damageToTake := int((damage.Value * (100 - PlayerDamageReductionPercent)) / 100)
+	damageToTake := damage.Value * (100 - PlayerDamageReductionPercent) / 100
 	player.CurrentHealth -= damageToTake
 	player.LastDamageRecieved = damage
 	slog.Debug("player took damage", "player_id", player.GetID(), "amount", damageToTake, "source", damage.EntityID)
@@ -200,7 +145,7 @@ func (player *Player) TakeDamage(damage Damage, game *Game) {
 }
 func (player *Player) CheckDeath(game *Game) {
 	if !player.IsAlive() {
-		killer := player.GetLastDamageTakenFrom()
+		killer := player.LastDamageRecieved.EntityID
 		player.KilledBy = killer
 		slog.Info("player killed", "player_id", player.GetID(), "killer", killer)
 		player.CurrentHealth = 0
@@ -212,9 +157,6 @@ func (player *Player) CheckDeath(game *Game) {
 func (player *Player) GetDamageMultiplierPercent() int {
 	return PlayerDefaultDamageMultipier * 2
 }
-func (player *Player) IsEnemy() bool {
-	return false
-}
 func (player *Player) GetProjectileSpeed() int {
 	return 3
 }
@@ -224,19 +166,12 @@ func (player *Player) GainXp(xp int) {
 	}
 	player.ExperienceVal += xp
 	player.XPGained += xp
-	if player.LevelUp() {
-		player.UnlockAttacks()
-	}
-}
-func (player *Player) LevelUp() bool {
-	leveledUp := false
 	for player.ExperienceVal >= player.NextLevelXP {
 		player.ExperienceVal -= player.NextLevelXP
 		player.Level++
-		leveledUp = true
 		player.NextLevelXP = XpRequirements[player.Level]
+		player.UnlockAttacks()
 	}
-	return leveledUp
 }
 func (player *Player) UnlockAttacks() {
 	var available []Attack
@@ -250,27 +185,17 @@ func (player *Player) UnlockAttacks() {
 	}
 	player.UnlockedAttacks = available
 }
-func (player *Player) GetLastDamageTakenFrom() string {
-	return player.LastDamageRecieved.EntityID
-}
 func (player *Player) AddScore(score int) {
-	scoreToAdd := int(float64(score) * (1.0 + float64(player.LevelsCompleted)*0.1))
-	player.Score += scoreToAdd
+	player.Score += int(float64(score) * (1.0 + float64(player.LevelsCompleted)*0.1))
 }
 
-// ============================================================================
-// Keybindings & Input Management
-// ============================================================================
-func (player *Player) EnqueueKey(r rune) {
-	player.KeyQueue = append(player.KeyQueue, r)
-}
 func (player *Player) InitKeybindings(playerKeybinds map[string]string) {
 	// Map JSON config keys to player action methods
 	nameToMethod := map[string]func(g *Game){
-		"move_up":      player.MoveUp,
-		"move_down":    player.MoveDown,
-		"move_left":    player.MoveLeft,
-		"move_right":   player.MoveRight,
+		"move_up":      player.move(Direction{Y: -1}),
+		"move_down":    player.move(Direction{Y: 1}),
+		"move_left":    player.move(Direction{X: -1}),
+		"move_right":   player.move(Direction{X: 1}),
 		"attack_enemy": player.Attack,
 		"quit_game":    player.QuitGame,
 		"swap_attack":  player.ChangeEquippedAttack,
@@ -281,8 +206,7 @@ func (player *Player) InitKeybindings(playerKeybinds map[string]string) {
 	// Dynamically assign configured keybindings
 	for configKey, method := range nameToMethod {
 		if str, ok := playerKeybinds[configKey]; ok && len(str) > 0 {
-			char := []rune(str)[0] // Convert 1-char string to rune
-			finalKeybinds[char] = method
+			finalKeybinds[[]rune(str)[0]] = method
 		}
 	}
 
@@ -291,14 +215,6 @@ func (player *Player) InitKeybindings(playerKeybinds map[string]string) {
 	finalKeybinds['c'] = player.CopyGameId
 
 	player.KeyBindings = finalKeybinds
-}
-func (player *Player) InitTypingKeybindings() {
-	player.TypingKeyBindings = map[rune]func(g *Game){
-		'\r': player.ChangeTypeState,
-		'\b': player.RemoveLastByteMessage,
-		127:  player.RemoveLastByteMessage,
-		' ':  player.ChangePlayerTypingChannel,
-	}
 }
 
 func (player *Player) QuitGame(game *Game) {
@@ -342,57 +258,42 @@ func (player *Player) ChangeTypeState(game *Game) {
 	player.PlayerState = StateTyping
 }
 func (player *Player) ChangePlayerTypingChannel(game *Game) {
-	if strings.HasPrefix(player.MessageBuffer, "/1") {
+	if rest, ok := strings.CutPrefix(player.MessageBuffer, "/1"); ok {
 		player.PlayerTypingChannel = StateTypingGameChat
-		player.MessageBuffer = strings.TrimPrefix(player.MessageBuffer, "/1")
-		return
-	}
-	if strings.HasPrefix(player.MessageBuffer, "/2") {
+		player.MessageBuffer = rest
+	} else if rest, ok := strings.CutPrefix(player.MessageBuffer, "/2"); ok {
 		player.PlayerTypingChannel = StateTypingGlobalChat
-		player.MessageBuffer = strings.TrimPrefix(player.MessageBuffer, "/2")
-		return
+		player.MessageBuffer = rest
+	} else {
+		player.AddToMessageBuffer(' ')
 	}
-	player.AddToMessageBuffer(' ')
 }
 func (player *Player) GetCursor() string {
-	switch player.PlayerTypingChannel {
-	case StateTypingGameChat:
-		return ChatCursorGameChat
-	case StateTypingGlobalChat:
+	if player.PlayerTypingChannel == StateTypingGlobalChat {
 		return ChatCursorGlobalChat
-	default:
-		return ChatCursorDefault
 	}
+	return ChatCursorGameChat
 }
 func (player *Player) RemoveLastByteMessage(game *Game) {
-	if len(player.MessageBuffer) > 0 {
-		_, size := utf8.DecodeLastRuneInString(player.MessageBuffer)
-		player.MessageBuffer = player.MessageBuffer[:len(player.MessageBuffer)-size]
-	}
+	_, size := utf8.DecodeLastRuneInString(player.MessageBuffer)
+	player.MessageBuffer = player.MessageBuffer[:len(player.MessageBuffer)-size]
 }
 func (player *Player) SendMessage(game *Game) {
-	if len(player.MessageBuffer) > 0 {
-		if player.PlayerTypingChannel == StateTypingGameChat {
-			game.ServerEventChan <- ServerEvent{
-				Type:     EventTypeGameChatMsg,
-				PlayerID: player.GetID(),
-				Value:    player.MessageBuffer}
-		}
-		if player.PlayerTypingChannel == StateTypingGlobalChat {
-			game.ServerEventChan <- ServerEvent{
-				Type:     EventTypeGlobalChatMsg,
-				PlayerID: player.GetID(),
-				Value:    player.MessageBuffer}
-		}
-		player.MessageBuffer = ""
+	if player.MessageBuffer == "" {
+		return
 	}
+	eventType := EventTypeGameChatMsg
+	if player.PlayerTypingChannel == StateTypingGlobalChat {
+		eventType = EventTypeGlobalChatMsg
+	}
+	game.ServerEventChan <- ServerEvent{Type: eventType, PlayerID: player.GetID(), Value: player.MessageBuffer}
+	player.MessageBuffer = ""
 }
 func (player *Player) AddToMessageBuffer(key rune) {
 	if !unicode.IsPrint(key) {
 		return // other players' terminals would obey control codes
 	}
-	maxAllowedLength := MaxChatMessageLength - 5
-	if len(player.MessageBuffer) < maxAllowedLength {
+	if len(player.MessageBuffer) < MaxChatMessageLength-5 {
 		player.MessageBuffer += string(key)
 	}
 }

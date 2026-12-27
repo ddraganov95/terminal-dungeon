@@ -21,26 +21,16 @@ func (db *Database) FetchAchievementCatalog(ctx context.Context) ([]game.AchCata
 	var catalog []game.AchCatalogDTO
 
 	for rows.Next() {
-		var (
-			def      game.AchCatalogDTO
-			reqsJSON []byte
-		)
-
+		var def game.AchCatalogDTO
 		if err := rows.Scan(
 			&def.ID,
 			&def.Code,
 			&def.Title,
 			&def.Description,
-			&reqsJSON,
+			&def.Requirements,
 			&def.IsGlobalAnnouncement,
 		); err != nil {
 			return nil, err
-		}
-
-		if len(reqsJSON) > 0 {
-			if err := json.Unmarshal(reqsJSON, &def.Requirements); err != nil {
-				return nil, fmt.Errorf("failed to unmarshal requirements for %s: %w", def.Code, err)
-			}
 		}
 
 		catalog = append(catalog, def)
@@ -53,8 +43,7 @@ func (db *Database) FetchPlayerProgress(ctx context.Context, userID uuid.UUID) (
     SELECT 
         a.achievement_id,
         a.code,
-        a.requirements,
-        CASE WHEN pa.achievement_id IS NOT NULL THEN true ELSE false END AS is_unlocked,
+        pa.achievement_id IS NOT NULL AS is_unlocked,
         COALESCE(pap.current_progress, '{}'::jsonb) AS progress
     FROM achievements a
     LEFT JOIN player_achievements pa 
@@ -72,26 +61,13 @@ func (db *Database) FetchPlayerProgress(ctx context.Context, userID uuid.UUID) (
 	var dtoList []game.AchProgressDTO
 
 	for rows.Next() {
-		var (
-			dto              game.AchProgressDTO
-			requirementsJSON []byte
-			progressJSON     []byte
-		)
-
-		if err := rows.Scan(&dto.AchievementID, &dto.Code, &requirementsJSON, &dto.IsUnlocked, &progressJSON); err != nil {
+		dto := game.AchProgressDTO{Progress: map[string]int64{}, MaxProgress: map[string]int64{}}
+		var progressJSON []byte
+		if err := rows.Scan(&dto.AchievementID, &dto.Code, &dto.IsUnlocked, &progressJSON); err != nil {
 			return nil, err
 		}
 
-		dto.Progress = make(map[string]int64)
-		if len(progressJSON) > 0 {
-			_ = json.Unmarshal(progressJSON, &dto.Progress)
-		}
-
-		dto.MaxProgress = make(map[string]int64)
-		if len(requirementsJSON) > 0 {
-			_ = json.Unmarshal(requirementsJSON, &dto.MaxProgress)
-		}
-
+		_ = json.Unmarshal(progressJSON, &dto.Progress)
 		dtoList = append(dtoList, dto)
 	}
 

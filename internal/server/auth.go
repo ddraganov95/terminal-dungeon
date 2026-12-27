@@ -260,7 +260,7 @@ func (server *Server) HandleGuestLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Info("guest logged in", "user_id", guest.UserID, "player_id", guest.PlayerID)
-	writeRedirect(w, "/lobby.html")
+	writeJSON(w, r, map[string]string{"redirect": "/lobby.html"})
 }
 
 // HandleLogout also ends Cognito's own login. Otherwise the next "Log in"
@@ -278,14 +278,14 @@ func (server *Server) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	setCookie(w, r, sessionCookie, "", "/", -1)
 	if user.IsGuest || server.serverConfig.CognitoDomain == "" {
-		writeRedirect(w, "/")
+		writeJSON(w, r, map[string]string{"redirect": "/"})
 		return
 	}
 	query := url.Values{
 		"client_id":  {server.serverConfig.CognitoClientID},
 		"logout_uri": {requestOrigin(r) + "/"},
 	}
-	writeRedirect(w, server.serverConfig.CognitoDomain+"/logout?"+query.Encode())
+	writeJSON(w, r, map[string]string{"redirect": server.serverConfig.CognitoDomain + "/logout?" + query.Encode()})
 }
 
 // HandleAuthMe tells the pages who is logged in. An empty player_id means the
@@ -295,8 +295,7 @@ func (server *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, r, map[string]any{
 		"player_id": user.PlayerID,
 		"is_guest":  user.IsGuest,
 	})
@@ -337,12 +336,7 @@ func (server *Server) HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to save your name", http.StatusInternalServerError)
 		return
 	}
-	writeRedirect(w, "/lobby.html")
-}
-
-func writeRedirect(w http.ResponseWriter, target string) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"redirect": target})
+	writeJSON(w, r, map[string]string{"redirect": "/lobby.html"})
 }
 
 func redirectToLoginPage(w http.ResponseWriter, r *http.Request, message string) {

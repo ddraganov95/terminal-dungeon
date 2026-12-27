@@ -80,14 +80,14 @@ func TestBuildAchievementCatalog(t *testing.T) {
 		t.Errorf("kill:goblin should map to 3 targets, got %d", n)
 	}
 	and := c.Defs[achAnd]
-	if and.Groups[1].TargetMask != 0b11 {
-		t.Errorf("AND group mask=%b want 11", and.Groups[1].TargetMask)
+	if and.Groups[1] != 0b11 {
+		t.Errorf("AND group mask=%b want 11", and.Groups[1])
 	}
 	if and.MaxProgress["1:0"] != 1 || and.MaxProgress["1:1"] != 1 {
 		t.Errorf("MaxProgress=%v", and.MaxProgress)
 	}
 	or := c.Defs[achOr]
-	if len(or.Groups) != 2 || or.Groups[1].TargetMask != 1 || or.Groups[2].TargetMask != 1 {
+	if len(or.Groups) != 2 || or.Groups[1] != 1 || or.Groups[2] != 1 {
 		t.Errorf("OR groups=%+v", or.Groups)
 	}
 }
@@ -126,8 +126,8 @@ func TestCumulativeAchievementUnlocksOnce(t *testing.T) {
 	if got[achOr.String()] != 1 {
 		t.Fatalf("OR achievement should unlock via 5 goblins (total 7), got %v", got)
 	}
-	if !e.IsUnlocked("alice", achGoblin2) {
-		t.Errorf("IsUnlocked false after unlock")
+	if !e.playerSessions["alice"].Unlocked[achGoblin2] {
+		t.Errorf("not marked as unlocked after unlock")
 	}
 }
 
@@ -157,7 +157,7 @@ func TestTimeAchievement(t *testing.T) {
 	if got := unlocks(sc); got[achSpeed.String()] != 0 {
 		t.Fatalf("slow level unlocked the speedrun")
 	}
-	if p := e.GetProgress("alice", achSpeed); len(p) != 0 {
+	if p := e.playerSessions["alice"].Counts[achSpeed]; len(p) != 0 {
 		t.Errorf("failed time attempt should reset progress, got %v", p)
 	}
 	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "TIME:level_speedrun", Amount: 30})

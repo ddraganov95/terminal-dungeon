@@ -49,7 +49,7 @@ TEST_DB_NAME=terminal_dungeon_test go test -tags "integration faultinject" -run 
   - Log an error once, where it is handled (usually the handler), not again in the DB layer.
   - Lifecycle lines carry `game_id`, `player_id` and `conn_id` so one game can be followed through the logs.
   - Chat text is logged only at debug level. No per-tick or per-keypress lines.
-- SQL lives in `internal/db`. Multi-step writes use PL/pgSQL functions (defined in the migrations, called with `QueryOne` / `CallFunction`), pgx batches or `COPY`, inside one transaction.
+- SQL lives in `internal/db`. Multi-step writes use PL/pgSQL functions (defined in the migrations, called with `CallFunction`), pgx batches or `COPY`, inside one transaction.
 
 ## Working rules
 

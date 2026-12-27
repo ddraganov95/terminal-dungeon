@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,11 +70,7 @@ type ServerConfig struct {
 	CognitoClientID string
 }
 type GameWSConnection struct {
-	Ctx      context.Context
-	Cancel   context.CancelFunc
-	Conn     *websocket.Conn
-	UserID   string
-	PlayerID string
+	Conn *websocket.Conn
 	// ConnID is unique per websocket; passed to the game on connect and
 	// disconnect so a replaced socket can't disconnect the newer one.
 	ConnID uint64
@@ -95,12 +93,8 @@ func (c *GameWSConnection) WriteJSON(v any) error {
 }
 
 type ChatWSConnection struct {
-	Ctx      context.Context
-	Cancel   context.CancelFunc
-	Conn     *websocket.Conn
-	UserID   string
-	PlayerID string
-	Write    chan string
+	Conn  *websocket.Conn
+	Write chan string
 }
 type OutboundWSMessage struct {
 	Type    string `json:"type"`
@@ -116,16 +110,6 @@ type GameResponse struct {
 	RedirectURL string `json:"redirect_url"`
 }
 
-func NewConfig() ServerConfig {
-	return ServerConfig{
-		Host: db.GetEnv("HOST", "localhost"),
-		Port: db.GetEnv("PORT", "8080"),
-
-		CognitoDomain:   db.GetEnv("COGNITO_DOMAIN", ""),
-		CognitoIssuer:   db.GetEnv("COGNITO_ISSUER", ""),
-		CognitoClientID: db.GetEnv("COGNITO_CLIENT_ID", ""),
-	}
-}
 func NewServer(ctx context.Context) (*Server, error) {
 	database, err := db.NewDatabase()
 	if err != nil {
@@ -134,7 +118,14 @@ func NewServer(ctx context.Context) (*Server, error) {
 	if err := database.CheckMigrated(ctx); err != nil {
 		return nil, err
 	}
-	return NewServerWithDB(ctx, database, NewConfig())
+	return NewServerWithDB(ctx, database, ServerConfig{
+		Host: db.GetEnv("HOST", "localhost"),
+		Port: db.GetEnv("PORT", "8080"),
+
+		CognitoDomain:   db.GetEnv("COGNITO_DOMAIN", ""),
+		CognitoIssuer:   db.GetEnv("COGNITO_ISSUER", ""),
+		CognitoClientID: db.GetEnv("COGNITO_CLIENT_ID", ""),
+	})
 }
 
 // NewServerWithDB builds a server on an already-connected database. NewServer
@@ -211,19 +202,11 @@ func (srv *Server) RegisterRoutes(webDir string) {
 	})
 }
 
-// FindGameById must be called with server.mu held.
-func (server *Server) FindGameById(gameId uuid.UUID) (*game.Game, bool) {
-	g, exists := server.activeGames[gameId]
-	return g, exists
-}
-
 func (server *Server) FindGameByPlayerId(playerId string) (*game.Game, bool) {
 	server.mu.RLock()
 	defer server.mu.RUnlock()
-	if gameId, exists := server.playerSessions[playerId]; exists {
-		return server.FindGameById(gameId)
-	}
-	return nil, false
+	g, exists := server.activeGames[server.playerSessions[playerId]]
+	return g, exists
 }
 func (s *Server) Run(ctx context.Context) error {
 	port := fmt.Sprintf(":%s", s.serverConfig.Port)
@@ -342,10 +325,7 @@ func (s *Server) stopDBWrites(ctx context.Context) {
 // closes them during shutdown.
 func (s *Server) closeLobbyConnections() {
 	s.lobbyMu.Lock()
-	conns := make([]*ChatWSConnection, 0, len(s.lobbyConns))
-	for c := range s.lobbyConns {
-		conns = append(conns, c)
-	}
+	conns := slices.Collect(maps.Keys(s.lobbyConns))
 	s.lobbyMu.Unlock()
 
 	for _, c := range conns {
@@ -362,10 +342,7 @@ func (s *Server) closeLobbyConnections() {
 // It waits until ctx is done or the games have deactivated.
 func (s *Server) endActiveGamesOnShutdown(ctx context.Context) {
 	s.mu.RLock()
-	games := make([]*game.Game, 0, len(s.activeGames))
-	for _, g := range s.activeGames {
-		games = append(games, g)
-	}
+	games := slices.Collect(maps.Values(s.activeGames))
 	s.mu.RUnlock()
 
 	// Destroy games in parallel: each game only locks its own state, and the

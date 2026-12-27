@@ -44,6 +44,3 @@ type Effect interface {
 	Identifiable
 	Update(game *Game)
 }
-type Living interface {
-	IsAlive() bool
-}
