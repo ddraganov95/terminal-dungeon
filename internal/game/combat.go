@@ -183,7 +183,7 @@ func (p *Projectile) GetSymbol() rune {
 func CreateDamage(attacker Attacker, ttype int, value int) Damage {
 	return Damage{
 		Type:     ttype,
-		Value:    (value * (100 + attacker.GetDamageMultiplierPercent())) / 100,
+		Value:    attacker.GetDamage(value),
 		EntityID: attacker.GetID(),
 	}
 }

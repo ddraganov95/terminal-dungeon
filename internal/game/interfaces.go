@@ -31,7 +31,7 @@ type Attacker interface {
 	Teamer
 	GetDirection() Direction
 	GetEquippedAttack() Attack
-	GetDamageMultiplierPercent() int
+	GetDamage(attackDamage int) int
 	GetProjectileSpeed() int
 }
 

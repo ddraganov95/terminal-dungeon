@@ -78,7 +78,7 @@ func TestPlayerMeleeAttackAndCooldown(t *testing.T) {
 	e := addEnemyAt(g, "g", EnemyGoblin, Position{X: 6, Y: 5})
 	p.Direction = Direction{X: 1, Y: 0}
 
-	want := BasicAttackBaseDamage * (100 + p.GetDamageMultiplierPercent()) / 100
+	want := p.GetDamage(BasicAttackBaseDamage)
 	press(g, p, 'f', 'f') // second press is within the cooldown
 	if got := e.MaxHealth - e.CurrentHealth; got != want {
 		t.Fatalf("damage after double press = %d, want %d (one hit)", got, want)

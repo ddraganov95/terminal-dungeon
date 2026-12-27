@@ -16,24 +16,62 @@ func TestDealDamageIgnoresSameTeam(t *testing.T) {
 	}
 }
 
-func TestEnemyMeleeDamagesPlayerWithReduction(t *testing.T) {
-	g := newTestGame(t)
-	p := addPlayerAt(t, g, "alice", Position{X: 5, Y: 5})
-	e := addEnemyAt(g, "g", EnemyGoblin, Position{X: 6, Y: 5})
-	e.CurrentAttackSpeed = 1 // ready to attack on this update
-
-	e.Update(g)
-
-	raw := BasicAttackBaseDamage * (100 + e.GetDamageMultiplierPercent()) / 100
-	want := raw * (100 - PlayerDamageReductionPercent) / 100
-	if got := p.MaxHealth - p.CurrentHealth; got != want {
-		t.Fatalf("player took %d damage, want %d", got, want)
+// updateProjectiles runs the projectiles until all of them are gone.
+func updateProjectiles(g *Game) {
+	for len(g.Level.Projectiles) > 0 {
+		for _, proj := range g.Level.Projectiles {
+			proj.Update(g)
+		}
 	}
-	if p.DamageTaken != want {
-		t.Errorf("DamageTaken=%d want %d", p.DamageTaken, want)
+}
+
+// The numbers are what the player loses, after their damage reduction. They are
+// written out on purpose, so a balance change has to change them here too.
+func TestEnemyDamageToPlayer(t *testing.T) {
+	for kind, want := range map[EnemyType]int{EnemyGoblin: 15, EnemyArcher: 5, EnemyImp: 10} {
+		t.Run(kind.String(), func(t *testing.T) {
+			g := newTestGame(t)
+			p := addPlayerAt(t, g, "alice", Position{X: 5, Y: 5})
+			e := addEnemyAt(g, "e", kind, Position{X: 6, Y: 5})
+			e.CurrentAttackSpeed = 1 // ready to attack on this update
+
+			e.Update(g)
+			updateProjectiles(g)
+
+			if got := p.MaxHealth - p.CurrentHealth; got != want {
+				t.Errorf("player lost %d health, want %d", got, want)
+			}
+			if p.DamageTaken != want {
+				t.Errorf("DamageTaken=%d want %d", p.DamageTaken, want)
+			}
+			if e.CurrentAttackSpeed != e.MaxAttackSpeed {
+				t.Errorf("attack cooldown not reset")
+			}
+		})
 	}
-	if e.CurrentAttackSpeed != e.MaxAttackSpeed {
-		t.Errorf("attack cooldown not reset")
+}
+
+func TestPlayerDamageToEnemy(t *testing.T) {
+	for attack, want := range map[int]int{
+		AttackBasic: 90,
+		AttackArrow: 30,
+		AttackSpell: 30,
+		AttackOrb:   60 + 180, // the orb, then one of the arrows it bursts into
+	} {
+		t.Run(GlobalAttacks[attack].Name, func(t *testing.T) {
+			g := newTestGame(t)
+			p := addPlayerAt(t, g, "alice", Position{X: 5, Y: 5})
+			p.Direction = Direction{X: 1}
+			e := addEnemyAt(g, "e", EnemyGoblin, Position{X: 6, Y: 5})
+			e.CurrentHealth = 1000
+
+			GlobalAttacks[attack].Execute(g, p)
+			updateProjectiles(g)
+
+			if got := 1000 - e.CurrentHealth; got != want {
+				t.Errorf("enemy lost %d health, want %d", got, want)
+			}
+		})
 	}
 }
 
