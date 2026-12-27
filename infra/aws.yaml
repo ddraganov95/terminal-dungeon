@@ -59,7 +59,7 @@ Resources:
       VPCSecurityGroups: [!GetAtt DatabaseAccess.GroupId]
       PubliclyAccessible: false
       MultiAZ: false
-      BackupRetentionPeriod: 7
+      BackupRetentionPeriod: 1 # days; the AWS Free plan refuses 7
       DeletionProtection: true
 
   ServerRole:

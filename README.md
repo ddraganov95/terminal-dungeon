@@ -245,7 +245,7 @@ The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, w
 - `infra/aws.yaml` is the CloudFormation template: server, fixed IP, firewall, database and permissions.
 - `compose.prod.yaml` is what runs on the server.
 - Each merge to `main` that passes CI publishes the image and deploys it. A deploy ends running games and interrupts the site for a few seconds.
-- RDS holds all the data, is reachable only from the server, and keeps 7 days of backups. The server holds none, so it can be replaced; re-run the last deploy job afterwards.
+- RDS holds all the data, is reachable only from the server, and keeps 1 day of automatic backups (the AWS Free plan refuses 7), so take a manual snapshot before risky changes. The server holds none, so it can be replaced; re-run the last deploy job afterwards.
 
 Merging does not apply the template. To create or update the AWS side:
 
