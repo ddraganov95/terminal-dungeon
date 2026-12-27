@@ -22,21 +22,16 @@ body {
 }
 
 /* Wide Dashboard Card (Lobby Page) */
-.lobby-card.wide-dashboard {
-    background: #121826;
-    padding: 30px;
-    border-radius: 8px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
-    border: 1px solid #1f2937;
+.wide-dashboard {
     width: 90%;
     max-width: 900px;
-    box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    position: relative;
 }
 
 /* Headings */
-h2, .lobby-title {
+h2 {
     margin-top: 0;
     margin-bottom: 20px;
     color: #ffffff;
@@ -147,13 +142,6 @@ button:hover {
     flex-direction: column;
 }
 
-.chat-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 8px;
-}
-
 .chat-box {
     height: 320px;
     background-color: #05070a;
@@ -171,20 +159,24 @@ button:hover {
     margin-bottom: 12px;
 }
 
-.chat-box::-webkit-scrollbar {
+.chat-box::-webkit-scrollbar,
+.leaderboard-container::-webkit-scrollbar {
     width: 6px;
 }
 
-.chat-box::-webkit-scrollbar-track {
+.chat-box::-webkit-scrollbar-track,
+.leaderboard-container::-webkit-scrollbar-track {
     background: #05070a;
 }
 
-.chat-box::-webkit-scrollbar-thumb {
+.chat-box::-webkit-scrollbar-thumb,
+.leaderboard-container::-webkit-scrollbar-thumb {
     background: #1a2634;
     border-radius: 3px;
 }
 
-.chat-box::-webkit-scrollbar-thumb:hover {
+.chat-box::-webkit-scrollbar-thumb:hover,
+.leaderboard-container::-webkit-scrollbar-thumb:hover {
     background: #374151;
 }
 
@@ -209,10 +201,6 @@ button:hover {
     scrollbar-width: none; /* Hides the scrollbar in Firefox */
     -ms-overflow-style: none; /* Hides the scrollbar in IE/Edge */
 }
-/* Utilities */
-.hidden {
-    display: none !important;
-}
 .tab-navigation {
     display: flex;
     gap: 8px;
@@ -220,31 +208,40 @@ button:hover {
     border-bottom: 1px solid #1f2937;
 }
 
-.tab-btn {
+.tab-btn,
+.config-subtab-btn {
     width: auto;
     height: 36px;
     padding: 0 20px;
     background: transparent;
     border: none;
     border-bottom: 2px solid transparent;
-    border-radius: 0;
     color: #9ca3af;
     font-size: 12px;
     letter-spacing: 1px;
-    cursor: pointer;
     transition: color 0.2s, border-color 0.2s;
 }
 
-.tab-btn:hover {
+.tab-btn {
+    border-radius: 0;
+}
+
+.config-subtab-btn {
+    height: 32px;
+    padding: 0 16px;
+}
+
+.tab-btn:hover,
+.config-subtab-btn:hover {
     background: transparent;
     color: #f3f4f6;
     border-color: #374151;
 }
 
-.tab-btn.active {
+.tab-btn.active,
+.config-subtab-btn.active {
     color: #60a5fa;
     border-bottom: 2px solid #60a5fa;
-    font-weight: bold;
 }
 
 /* Tab Display Logic */
@@ -261,14 +258,20 @@ button:hover {
     flex-direction: column;
 }
 
-/* Profile Tab Styling */
-.profile-card {
+/* Tab panels */
+.profile-card,
+.achievements-grid,
+.leaderboard-container,
+.config-container {
     min-height: 374px;
     background-color: #05070a;
     border: 1px solid #1a2634;
     border-radius: 4px;
     padding: 20px;
     box-sizing: border-box;
+}
+
+.profile-card {
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -292,11 +295,6 @@ button:hover {
     font-weight: bold;
 }
 
-.profile-placeholder {
-    color: #6b7280;
-    text-align: center;
-    margin-top: 40px;
-}
 .profile-error {
     color: #ef4444;
     text-align: center;
@@ -305,12 +303,6 @@ button:hover {
 }
 /* Achievements Tab Layout */
 .achievements-grid {
-    min-height: 374px;
-    background-color: #05070a;
-    border: 1px solid #1a2634;
-    border-radius: 4px;
-    padding: 20px;
-    box-sizing: border-box;
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 16px;
@@ -420,19 +412,8 @@ button:hover {
     color: #6b7280;
     text-align: right;
 }
-.achievements-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr); /* Creates a strict 2-column grid */
-    gap: 16px;
-}
 /* Leaderboard Component Styling */
 .leaderboard-container {
-    min-height: 374px;
-    background-color: #05070a;
-    border: 1px solid #1a2634;
-    border-radius: 4px;
-    padding: 20px;
-    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     overflow-y: auto;
@@ -444,10 +425,10 @@ button:hover {
     border-collapse: collapse;
     font-family: monospace;
     font-size: 13px;
-    text-align: left;
 }
 
 .leaderboard-table th {
+    text-align: left;
     color: #9ca3af;
     font-size: 12px;
     letter-spacing: 1px;
@@ -480,23 +461,6 @@ button:hover {
     font-weight: bold;
 }
 
-/* Leaderboard Scrollbar consistency */
-.leaderboard-container::-webkit-scrollbar {
-    width: 6px;
-}
-
-.leaderboard-container::-webkit-scrollbar-track {
-    background: #05070a;
-}
-
-.leaderboard-container::-webkit-scrollbar-thumb {
-    background: #1a2634;
-    border-radius: 3px;
-}
-
-.leaderboard-container::-webkit-scrollbar-thumb:hover {
-    background: #374151;
-}
 /* Leaderboard Pagination Controls */
 .leaderboard-pagination {
     display: flex;
@@ -527,47 +491,18 @@ button:hover {
     padding: 6px;
 }
 
-/* Ensure column widths match between pinned table and main table */
-.leaderboard-my-row .leaderboard-table th,
-.leaderboard-my-row .leaderboard-table td,
-.leaderboard-container .leaderboard-table th,
-.leaderboard-container .leaderboard-table td {
-    text-align: left;
-}
-
-.leaderboard-my-row .leaderboard-table th:last-child,
-.leaderboard-my-row .leaderboard-table td:last-child,
-.leaderboard-container .leaderboard-table th:last-child,
-.leaderboard-container .leaderboard-table td:last-child {
-    text-align: right;
-}
-
 /* Highlight user rank text */
 .leaderboard-my-row #leaderboard-my-tbody td {
     color: #60a5fa;
     font-weight: bold;
 }
 
-/* Utility class for hiding pinned container when data isn't loaded */
-.hidden {
-    display: none !important;
-}
-#leaderboard-my-tbody tr#pinned-user-row:hover {
-    background-color: rgba(59, 130, 246, 0.2);
-    transition: background-color 0.15s ease-in-out;
-}
 /* ==========================================
    CONFIGURATION TAB STYLING
    ========================================== */
 
 /* Outer Dark Panel Box */
 .config-container {
-    min-height: 374px;
-    background-color: #05070a;
-    border: 1px solid #1a2634;
-    border-radius: 4px;
-    padding: 20px;
-    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: 20px;
@@ -579,33 +514,6 @@ button:hover {
     gap: 8px;
     border-bottom: 1px solid #1f2937;
     padding-bottom: 8px;
-}
-
-.config-subtab-btn {
-    width: auto;
-    height: 32px;
-    padding: 0 16px;
-    background: transparent;
-    border: none;
-    border-bottom: 2px solid transparent;
-    color: #9ca3af;
-    font-family: monospace;
-    font-size: 12px;
-    letter-spacing: 1px;
-    cursor: pointer;
-    transition: color 0.2s, border-color 0.2s;
-}
-
-.config-subtab-btn:hover {
-    background: transparent;
-    color: #f3f4f6;
-    border-color: #374151;
-}
-
-.config-subtab-btn.active {
-    color: #60a5fa;
-    border-bottom: 2px solid #60a5fa;
-    font-weight: bold;
 }
 
 /* Sub-Tab View Toggle Logic */
@@ -656,10 +564,6 @@ button:hover {
     text-align: right;
 }
 
-.config-table.locked td {
-    color: #6b7280;
-}
-
 /* Key Badge UI Element */
 .key-badge {
     display: inline-block;
@@ -677,13 +581,6 @@ button:hover {
 .key-badge:hover {
     border-color: #60a5fa;
     background: #1f2937;
-}
-
-.key-badge.locked {
-    color: #6b7280;
-    border-color: #1f2937;
-    cursor: not-allowed;
-    background: #0b0f19;
 }
 
 /* Audio Sliders Layout */
@@ -735,9 +632,6 @@ button:hover {
     color: #34d399;
 }
 
-
-
-
 .key-badge.rebinding {
     border-color: #34d399;
     color: #34d399;
@@ -766,10 +660,6 @@ button:hover {
 button:disabled {
     opacity: 0.6;
     cursor: default;
-}
-
-.lobby-card.wide-dashboard {
-    position: relative;
 }
 
 #btn-logout {
