@@ -101,7 +101,6 @@ func TestAchievementProgressSavedOnQuit(t *testing.T) {
 	alice, ws, id := twoPlayerGame(t, env)
 	g, _ := env.game(id)
 	g.AchievementEngine.PublishEvent(game.AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:goblin", Amount: 3})
-	time.Sleep(200 * time.Millisecond) // processed asynchronously
 
 	ws.send(t, "q")
 	ws.waitFor(t, defaultWait, "summary", isJSONType("session_summary"))

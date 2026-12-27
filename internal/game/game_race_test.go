@@ -11,7 +11,7 @@ import (
 )
 
 // startRealGame starts a game with all its goroutines (30ms loop, idle
-// ticker, achievement processor) plus a stand-in for the server listener.
+// ticker) plus a stand-in for the server listener.
 func startRealGame(t *testing.T) *Game {
 	t.Helper()
 	g := NewGame(uuid.NewV7(), testCatalog(t))

@@ -84,12 +84,11 @@ func CreateGame(gameId uuid.UUID, achievementCatalog *AchievementCatalog) *Game 
 	return game
 }
 
-// Start launches the game loop, the idle ticker and the achievement
-// processor. They run until the game is destroyed. Call it once.
+// Start launches the game loop and the idle ticker. They run until the game is
+// destroyed. Call it once.
 func (game *Game) Start() {
-	game.goSafe("game loop", game.StartGame)                                         // Start the game loop
-	game.goSafe("idle check", game.HandleEmptyGame)                                  // Ticks every 1 min to see if there's activity.
-	game.goSafe("achievement processor", game.AchievementEngine.StartEventProcessor) // Listens to achievement events
+	game.goSafe("game loop", game.StartGame)        // Start the game loop
+	game.goSafe("idle check", game.HandleEmptyGame) // Ticks every 1 min to see if there's activity.
 }
 
 func InitEventChan(game *Game) {
@@ -399,7 +398,6 @@ func (game *Game) HandlePlayerDisconnect(playerID string, reason DisconnectReaso
 	if player, exists := game.GetActivePlayerById(playerID); exists {
 		player.PlayerState = StateDisconnected
 		player.stopPlayTime()
-		game.AchievementEngine.processQueuedEvents() // the save must include them
 		// The engine keeps the player's progress: after a page refresh they come
 		// back without joining, so nothing would load it again.
 		payload := PlayerDisconnectPayload{

@@ -150,9 +150,6 @@ type AchievementEngine struct {
 	activeListeners map[string]*int64
 	playerSessions  map[string]*PlayerProgress
 	serverEventChan chan ServerEvent
-	eventChan       chan AchievementEvent
-	eventsQueued    chan struct{} // wakes StartEventProcessor
-	processMu       sync.Mutex    // held while evaluating queued events
 	gameDestroyChan <-chan struct{}
 }
 
@@ -162,38 +159,8 @@ func NewAchievementEngine(catalog *AchievementCatalog, destroyChan <-chan struct
 		invertedIndex:   catalog.InvertedIndex,
 		activeListeners: make(map[string]*int64),
 		playerSessions:  make(map[string]*PlayerProgress),
-		eventChan:       make(chan AchievementEvent, 256),
-		eventsQueued:    make(chan struct{}, 1),
 		gameDestroyChan: destroyChan,
 		serverEventChan: serverEventChan,
-	}
-}
-
-func (e *AchievementEngine) StartEventProcessor() {
-	slog.Debug("achievement event processor started")
-	for {
-		select {
-		case <-e.gameDestroyChan:
-			slog.Debug("achievement event processor stopped, game destroyed")
-			return
-		case <-e.eventsQueued:
-			e.processQueuedEvents()
-		}
-	}
-}
-
-// processQueuedEvents evaluates everything published so far. When it returns,
-// no earlier event is still being evaluated by another goroutine.
-func (e *AchievementEngine) processQueuedEvents() {
-	e.processMu.Lock()
-	defer e.processMu.Unlock()
-	for {
-		select {
-		case event := <-e.eventChan:
-			e.evaluateEvent(event)
-		default:
-			return
-		}
 	}
 }
 
@@ -244,6 +211,8 @@ func (e *AchievementEngine) LoadPlayerAchievements(playerID string, states []Ach
 	e.playerSessions[playerID] = p
 }
 
+// PublishEvent counts the event before it returns, so a save that follows
+// includes it.
 func (e *AchievementEngine) PublishEvent(event AchievementEvent) {
 	event.Key = strings.ToLower(event.Key)
 	e.RLock()
@@ -259,15 +228,7 @@ func (e *AchievementEngine) PublishEvent(event AchievementEvent) {
 		return
 	}
 
-	select {
-	case e.eventChan <- event:
-		select {
-		case e.eventsQueued <- struct{}{}:
-		default: // already awake
-		}
-	default:
-		slog.Warn("achievement event dropped, buffer full", "key", event.Key)
-	}
+	e.evaluateEvent(event)
 }
 
 func (e *AchievementEngine) evaluateEvent(event AchievementEvent) {

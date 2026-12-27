@@ -144,9 +144,9 @@ func TestDestroyDisconnectsActivePlayersBeforeGameDestroy(t *testing.T) {
 	}
 }
 
-// Events are evaluated in the background, so some can still be waiting when
-// the player leaves.
-func TestDisconnectSavesQueuedAchievementEvents(t *testing.T) {
+// Events used to be counted in the background, so a kill just before leaving
+// was missing from the save.
+func TestDisconnectSavesLastAchievementEvent(t *testing.T) {
 	g := newTestGameWithCatalog(t, testCatalog(t))
 	addPlayerAt(t, g, "alice", Position{X: 10, Y: 10})
 	g.AchievementEngine.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))

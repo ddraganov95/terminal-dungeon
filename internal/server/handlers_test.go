@@ -328,8 +328,8 @@ func TestRejectedConnectSendsCloseReason(t *testing.T) {
 }
 
 // HandleCreateGame used to start the game's goroutines (NewGame) before
-// writing to the DB. If the insert failed the game was dropped but its loop,
-// idle ticker and achievement processor kept running forever.
+// writing to the DB. If the insert failed the game was dropped but its loop and
+// idle ticker kept running forever.
 func TestCreateGameDBFailureDoesNotLeakGoroutines(t *testing.T) {
 	env := newTestEnv(t)
 	c := env.newClient("alice")

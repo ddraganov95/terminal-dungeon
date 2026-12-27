@@ -56,19 +56,6 @@ func newTestEngine(t *testing.T) (*AchievementEngine, chan ServerEvent) {
 	return NewAchievementEngine(testCatalog(t), make(chan struct{}), sc), sc
 }
 
-// pump synchronously evaluates every queued event (instead of running the
-// processor goroutine).
-func pump(e *AchievementEngine) {
-	for {
-		select {
-		case ev := <-e.eventChan:
-			e.evaluateEvent(ev)
-		default:
-			return
-		}
-	}
-}
-
 func unlocks(sc chan ServerEvent) map[string]int {
 	got := map[string]int{}
 	for {
@@ -85,7 +72,6 @@ func unlocks(sc chan ServerEvent) map[string]int {
 
 func kill(e *AchievementEngine, kind string, players ...string) {
 	e.PublishEvent(AchievementEvent{PlayerIDs: players, Key: "KILL:" + kind, Amount: 1})
-	pump(e)
 }
 
 func TestBuildAchievementCatalog(t *testing.T) {
@@ -168,7 +154,6 @@ func TestTimeAchievement(t *testing.T) {
 	e.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))
 
 	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "TIME:level_speedrun", Amount: 100})
-	pump(e)
 	if got := unlocks(sc); got[achSpeed.String()] != 0 {
 		t.Fatalf("slow level unlocked the speedrun")
 	}
@@ -176,7 +161,6 @@ func TestTimeAchievement(t *testing.T) {
 		t.Errorf("failed time attempt should reset progress, got %v", p)
 	}
 	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "TIME:level_speedrun", Amount: 30})
-	pump(e)
 	if got := unlocks(sc); got[achSpeed.String()] != 1 {
 		t.Fatalf("fast level should unlock the speedrun, got %v", got)
 	}
@@ -186,7 +170,6 @@ func TestGameEventAchievement(t *testing.T) {
 	e, sc := newTestEngine(t)
 	e.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))
 	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "GAME:default"})
-	pump(e)
 	if got := unlocks(sc); got[achGame.String()] != 1 {
 		t.Fatalf("game:default should unlock, got %v", got)
 	}
@@ -244,10 +227,10 @@ func TestProgressRoundTripAcrossSessions(t *testing.T) {
 }
 
 func TestPublishWithoutListenersIsDropped(t *testing.T) {
-	e, _ := newTestEngine(t)
-	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:goblin", Amount: 1})
-	if len(e.eventChan) != 0 {
-		t.Fatalf("event queued with no listeners")
+	e, sc := newTestEngine(t)
+	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:imp", Amount: 1})
+	if got := unlocks(sc); len(got) != 0 {
+		t.Fatalf("event counted with no listeners: %v", got)
 	}
 }
 
@@ -296,13 +279,12 @@ func TestBuildClientAchievementPayload(t *testing.T) {
 	}
 }
 
-// Many goroutines using the engine at once while the processor runs.
+// Many goroutines using the engine at once.
 // Meaningful mainly under -race; without it, it still catches map panics.
 func TestAchievementEngineConcurrentUse(t *testing.T) {
 	sc := make(chan ServerEvent, 10)
 	destroy := make(chan struct{})
 	e := NewAchievementEngine(testCatalog(t), destroy, sc)
-	go e.StartEventProcessor()
 	stopDrain := make(chan struct{})
 	go func() { // stands in for the server listener
 		for {
@@ -342,20 +324,17 @@ func TestAchievementEngineConcurrentUse(t *testing.T) {
 	withTimeout(t, 10*time.Second, "concurrent engine use", wg.Wait)
 }
 
-// The processor sends the unlock event while holding the player's progress
-// lock. If ServerEventChan is full, it blocks with the lock held; the server
-// listener (the only consumer of that channel) then calls
-// ExportPlayerProgress on disconnect and blocks on the same lock: deadlock.
+// If ServerEventChan is full, the unlock event has to wait. The player's
+// progress lock must not be held meanwhile, or others who need it are stuck.
 func TestUnlockWithFullServerChannelDoesNotBlockExport(t *testing.T) {
 	sc := make(chan ServerEvent, 1)
 	destroy := make(chan struct{})
 	e := NewAchievementEngine(testCatalog(t), destroy, sc)
 	e.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))
 	sc <- ServerEvent{} // channel full
-	go e.StartEventProcessor()
 	t.Cleanup(func() {
 		close(destroy)
-		for { // unblock the processor so it can exit
+		for { // unblock PublishEvent so it can return
 			select {
 			case <-sc:
 			case <-time.After(100 * time.Millisecond):
@@ -364,30 +343,31 @@ func TestUnlockWithFullServerChannelDoesNotBlockExport(t *testing.T) {
 		}
 	})
 
-	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:imp", Amount: 1})
-	time.Sleep(100 * time.Millisecond) // let the processor reach the blocking send
+	go e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:imp", Amount: 1})
+	time.Sleep(100 * time.Millisecond) // let it reach the blocking send
 
 	withTimeout(t, 2*time.Second, "ExportPlayerProgress", func() { e.ExportPlayerProgress("alice") })
 }
 
 // If the game is destroyed while an unlock is waiting on a full
-// ServerEventChan (the listener is gone), the processor must exit instead of
-// leaking forever.
-func TestUnlockAfterDestroyDoesNotLeakProcessor(t *testing.T) {
+// ServerEventChan (the listener is gone), PublishEvent must return instead of
+// blocking forever.
+func TestUnlockAfterDestroyDoesNotBlock(t *testing.T) {
 	sc := make(chan ServerEvent, 1)
 	destroy := make(chan struct{})
 	e := NewAchievementEngine(testCatalog(t), destroy, sc)
 	e.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))
 	sc <- ServerEvent{} // channel full, nobody will drain it
 	done := make(chan struct{})
-	go func() { e.StartEventProcessor(); close(done) }()
-
-	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:imp", Amount: 1})
-	time.Sleep(100 * time.Millisecond) // processor is now blocked on the send
+	go func() {
+		defer close(done)
+		e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:imp", Amount: 1})
+	}()
+	time.Sleep(100 * time.Millisecond) // now blocked on the send
 	close(destroy)
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("achievement processor still blocked after game destroy")
+		t.Fatal("PublishEvent still blocked after game destroy")
 	}
 }
