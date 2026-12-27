@@ -123,6 +123,9 @@ func NewServer(ctx context.Context) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := database.CheckMigrated(ctx); err != nil {
+		return nil, err
+	}
 	return NewServerWithDB(ctx, database, NewConfig())
 }
 

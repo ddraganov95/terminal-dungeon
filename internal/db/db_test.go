@@ -22,12 +22,10 @@ import (
 // Schema
 // ---------------------------------------------------------------------------
 
-func TestInitSchemaIsIdempotent(t *testing.T) {
-	d := pgtest.Open(t)
-	for i := 0; i < 2; i++ {
-		if err := db.InitSchema(ctxT(t), d.Pool()); err != nil {
-			t.Fatalf("InitSchema run %d: %v", i+1, err)
-		}
+func TestMigrateTwiceChangesNothing(t *testing.T) {
+	d := pgtest.Open(t) // migrates once
+	if err := d.Migrate(ctxT(t)); err != nil {
+		t.Fatal(err)
 	}
 	var n int
 	d.Pool().QueryRow(ctxT(t), "SELECT count(*) FROM achievements").Scan(&n)
@@ -36,7 +34,38 @@ func TestInitSchemaIsIdempotent(t *testing.T) {
 	}
 }
 
-// Two servers booting at the same time both run InitSchema.
+// Databases created before Goose have the tables but no migration history.
+func TestMigrateAdoptsDatabaseWithoutHistory(t *testing.T) {
+	d := pgtest.Open(t)
+	ctx := ctxT(t)
+	if _, err := d.UpsertUser(ctx, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	dropMigrationHistory(t, d)
+
+	if err := d.CheckMigrated(ctx); err == nil {
+		t.Fatal("CheckMigrated passed with a pending migration")
+	}
+	if err := d.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CheckMigrated(ctx); err != nil {
+		t.Fatalf("CheckMigrated after Migrate: %v", err)
+	}
+	var players int
+	d.Pool().QueryRow(ctx, "SELECT count(*) FROM users JOIN user_stats USING (user_id) WHERE player_id='alice'").Scan(&players)
+	if players != 1 {
+		t.Fatalf("alice found %d times after the migration, want 1", players)
+	}
+}
+
+func dropMigrationHistory(t *testing.T, d *db.Database) {
+	t.Helper()
+	if _, err := d.Pool().Exec(ctxT(t), "DROP TABLE goose_db_version"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // users holds login identity only; all stats live in user_stats.
 func TestUsersTableHasOnlyIdentityColumns(t *testing.T) {
 	d := pgtest.Open(t)
@@ -60,22 +89,25 @@ func TestUsersTableHasOnlyIdentityColumns(t *testing.T) {
 	}
 }
 
-func TestInitSchemaConcurrentBoot(t *testing.T) {
+// Two deploys, or two servers' migrate steps, may run at the same time.
+func TestMigrateConcurrently(t *testing.T) {
 	d := pgtest.Open(t)
+	dropMigrationHistory(t, d)
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			errs[i] = db.InitSchema(ctxT(t), d.Pool())
-		}(i)
+		wg.Go(func() { errs[i] = d.Migrate(ctxT(t)) })
 	}
 	wg.Wait()
 	for i, err := range errs {
 		if err != nil {
-			t.Errorf("concurrent InitSchema %d: %v", i, err)
+			t.Errorf("concurrent Migrate %d: %v", i, err)
 		}
+	}
+	var applied int
+	d.Pool().QueryRow(ctxT(t), "SELECT count(*) FROM goose_db_version WHERE version_id=1").Scan(&applied)
+	if applied != 1 {
+		t.Errorf("baseline recorded %d times, want 1", applied)
 	}
 }
 
