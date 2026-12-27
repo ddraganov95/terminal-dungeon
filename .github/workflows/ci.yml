@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels the run for the older one. Runs on main all finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Settings for the throwaway Postgres service. The tests create TEST_DB_NAME.
+  DB_USER: dungeon_admin
+  DB_PASSWORD: ci-only
+  DB_NAME: terminal_dungeon
+  TEST_DB_NAME: terminal_dungeon_test
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Format
+        run: |
+          go fmt ./...
+          git diff --exit-code
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go vet -tags "integration faultinject" ./...
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: &postgres
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dungeon_admin
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: terminal_dungeon
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U dungeon_admin -d terminal_dungeon"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./...
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: *postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -tags integration ./test/integration/
+      - run: go test -tags "integration faultinject" -run GamePanic ./test/integration/
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image and start two servers
+        run: docker compose --profile multi up --build --wait --wait-timeout 120
+      - name: Container logs
+        if: failure()
+        run: docker compose --profile multi logs
+
+  # Report only for now: these tools have open findings in existing code. Once
+  # those are reviewed, remove continue-on-error so new findings fail the run.
+  analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: staticcheck
+        continue-on-error: true
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags "integration faultinject" ./...
+      - name: gosec
+        continue-on-error: true
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -quiet ./...
+      - name: govulncheck
+        continue-on-error: true
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
