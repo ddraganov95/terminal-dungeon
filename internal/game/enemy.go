@@ -13,7 +13,7 @@ type Enemy struct {
 	Direction
 	LastDamageRecieved Damage
 	VoiceLine          string
-	DamageMultiplier   float64
+	Damage             int // per hit, whatever the attack; players take PlayerDamageReductionPercent less
 	ExperienceVal      int
 	Score              int
 	ProjectileSpeed    int
@@ -40,7 +40,7 @@ var EnemyBlueprints = map[EnemyType]Enemy{
 		MaxMovementSpeed: EnemyDefaultMovementSpeed,
 		MaxAttackSpeed:   EnemyDefaultAttackSpeed,
 		ProjectileSpeed:  ProjectileDefaultTravelSpeed,
-		DamageMultiplier: float64(EnemyDefaultDamageMultipier-70) / 100.0,
+		Damage:           30,
 	},
 	EnemyArcher: {
 		MaxHealth:        50,
@@ -51,7 +51,7 @@ var EnemyBlueprints = map[EnemyType]Enemy{
 		MaxMovementSpeed: EnemyDefaultMovementSpeed + 40,
 		MaxAttackSpeed:   EnemyDefaultAttackSpeedRanged,
 		ProjectileSpeed:  ProjectileDefaultTravelSpeed * 15,
-		DamageMultiplier: float64(EnemyDefaultDamageMultipier-30) / 100.0,
+		Damage:           10,
 		VoiceLine:        "STOP HITTING ME!!!!",
 	},
 	EnemyImp: {
@@ -63,7 +63,7 @@ var EnemyBlueprints = map[EnemyType]Enemy{
 		MaxMovementSpeed: EnemyDefaultMovementSpeed + 20,
 		MaxAttackSpeed:   EnemyDefaultAttackSpeedRanged,
 		ProjectileSpeed:  ProjectileDefaultTravelSpeed * 10,
-		DamageMultiplier: EnemyDefaultDamageMultipier,
+		Damage:           20,
 	},
 }
 
@@ -106,20 +106,20 @@ func (enemy *Enemy) IsAlive() bool {
 func CreateEnemy(id string, pos Position, kind EnemyType) *Enemy {
 	bp := EnemyBlueprints[kind]
 	return &Enemy{
-		ID:               id,
-		Position:         pos,
-		Blocker:          true,
-		Team:             TeamEnemy,
-		Health:           Health{CurrentHealth: bp.MaxHealth, MaxHealth: bp.MaxHealth},
-		AggroRange:       EnemyDefaultAggroRange,
-		EnemyType:        kind,
-		Symbol:           bp.Symbol,
-		Score:            bp.Score,
-		EquippedAttack:   bp.EquippedAttack,
-		DamageMultiplier: bp.DamageMultiplier,
-		ProjectileSpeed:  bp.ProjectileSpeed,
-		VoiceLine:        bp.VoiceLine,
-		ExperienceVal:    bp.ExperienceVal,
+		ID:              id,
+		Position:        pos,
+		Blocker:         true,
+		Team:            TeamEnemy,
+		Health:          Health{CurrentHealth: bp.MaxHealth, MaxHealth: bp.MaxHealth},
+		AggroRange:      EnemyDefaultAggroRange,
+		EnemyType:       kind,
+		Symbol:          bp.Symbol,
+		Score:           bp.Score,
+		EquippedAttack:  bp.EquippedAttack,
+		Damage:          bp.Damage,
+		ProjectileSpeed: bp.ProjectileSpeed,
+		VoiceLine:       bp.VoiceLine,
+		ExperienceVal:   bp.ExperienceVal,
 		Speed: Speed{
 			MaxMovementSpeed:     bp.MaxMovementSpeed,
 			CurrentMovementSpeed: bp.MaxMovementSpeed,
@@ -199,8 +199,8 @@ func (enemy *Enemy) TakeDamage(damage Damage, game *Game) {
 	}
 	enemy.CheckDeath(game)
 }
-func (enemy *Enemy) GetDamageMultiplierPercent() int {
-	return int(enemy.DamageMultiplier)
+func (enemy *Enemy) GetDamage(attackDamage int) int {
+	return enemy.Damage
 }
 func (enemy *Enemy) GetProjectileSpeed() int {
 	return enemy.ProjectileSpeed

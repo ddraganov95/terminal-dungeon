@@ -154,8 +154,8 @@ func (player *Player) CheckDeath(game *Game) {
 		game.PlayerDeaths++
 	}
 }
-func (player *Player) GetDamageMultiplierPercent() int {
-	return PlayerDefaultDamageMultipier * 2
+func (player *Player) GetDamage(attackDamage int) int {
+	return attackDamage * PlayerDamageMultiplier
 }
 func (player *Player) GetProjectileSpeed() int {
 	return 3

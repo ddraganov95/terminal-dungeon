@@ -50,8 +50,7 @@ const (
 	PlayerLevelXpRequirementMultiplier = 1.1
 	EnemyDefaultAttackSpeedRanged      = 100
 	PlayerDamageReductionPercent       = 50
-	EnemyDefaultDamageMultipier        = 100
-	PlayerDefaultDamageMultipier       = 100
+	PlayerDamageMultiplier             = 3
 	ProjectileDefaultTravelSpeed       = 1
 	BasicAttackBaseDamage              = 30
 	ArrowAttackBaseDamage              = 10
