@@ -212,7 +212,7 @@ web/                 browser client (login, lobby, game screen)
 
 ## Running with Docker
 
-Needs only Docker with Compose. PostgreSQL runs in its own container, and `.env` is not used.
+Needs only Docker with Compose. PostgreSQL 16 runs in its own container with its own volume. If `.env` sets `DB_PASSWORD`, that password is used; the other `.env` values are not.
 
 ```sh
 docker compose up --build                    # one server: http://localhost:8080
@@ -221,6 +221,20 @@ docker compose --profile multi down          # stop and remove the containers; a
 ```
 
 To try routing between servers, create a game on one port and join it from the other. Use two browser profiles for two players: `localhost:8080` and `localhost:8081` share cookies, so one profile is one player.
+
+To use a database volume you already have (PostgreSQL 16), stop the container that uses it and create `compose.override.yaml`, which Compose picks up automatically and git ignores. `DB_PASSWORD` in `.env` must be that database's password.
+
+```yaml
+services:
+  db:
+    # Lets `go run ./cmd/server` use this database too. It also stops the old
+    # container from starting on the same volume, which would corrupt the data.
+    ports: ["5432:5432"]
+volumes:
+  db-data:
+    external: true   # never deleted by `down -v`
+    name: your-volume-name
+```
 
 Known issue: after the redirect to the other server, the player lands back in the lobby. Joining again with the same game ID from there works.
 

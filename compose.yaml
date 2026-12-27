@@ -1,4 +1,5 @@
-# Local use only: the credentials below are for development.
+# Local use only. DB_PASSWORD is read from .env when set there; the other .env
+# values are not used.
 #
 #   docker compose up --build                    one server, localhost:8080
 #   docker compose --profile multi up --build    two servers, 8080 and 8081
@@ -17,7 +18,7 @@ x-server: &server
 x-server-env: &server-env
   DB_HOST: db
   DB_USER: dungeon_admin
-  DB_PASSWORD: local-dev-only
+  DB_PASSWORD: ${DB_PASSWORD:-local-dev-only}
   DB_NAME: terminal_dungeon
   # HOST and PORT form the address sent to browsers in game redirects, so the
   # published port must equal PORT.
@@ -25,13 +26,13 @@ x-server-env: &server-env
 
 services:
   db:
-    image: postgres:18-alpine
+    image: postgres:16-alpine
     environment:
       POSTGRES_USER: dungeon_admin
-      POSTGRES_PASSWORD: local-dev-only
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-local-dev-only}
       POSTGRES_DB: terminal_dungeon
     volumes:
-      - db-data:/var/lib/postgresql
+      - db-data:/var/lib/postgresql/data
     healthcheck:
       # Over TCP: the image's temporary first-start server only listens on a socket.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dungeon_admin -d terminal_dungeon"]

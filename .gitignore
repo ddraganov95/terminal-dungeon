@@ -6,3 +6,5 @@
 .vscode/
 
 debug*
+# Per-machine Docker Compose settings
+compose.override.yaml
