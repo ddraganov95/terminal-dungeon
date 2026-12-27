@@ -32,7 +32,7 @@ TEST_DB_NAME=terminal_dungeon_test go test -tags "integration faultinject" -run 
 - `internal/safe` panic-recovering goroutine helpers
 - `internal/testutil` test DB helper (`pgtest`), `KnownBug` marker
 - `test/integration` end-to-end tests (build tag `integration`)
-- `infra/aws.yaml` CloudFormation for the live server; `compose.prod.yaml` runs on it. Changing the server's `ImageId` or other replace-only properties deletes the live database.
+- `infra/aws.yaml` CloudFormation for the live server; `compose.prod.yaml` runs on it. Merging deploys the game but does not apply the template. All live data is in the RDS `Database`.
 - `web/` plain HTML/CSS/JS client, no build step (has its own CLAUDE.md)
 
 ## Conventions

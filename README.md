@@ -240,23 +240,21 @@ Known issue: after the redirect to the other server, the player lands back in th
 
 ## Deployment
 
-The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, with PostgreSQL and Caddy (HTTPS) next to it in Docker.
+The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, with Caddy in front for HTTPS and PostgreSQL on Amazon RDS.
 
-- `infra/aws.yaml` is the CloudFormation template for the server, its fixed IP, firewall, permissions and backup storage.
+- `infra/aws.yaml` is the CloudFormation template: server, fixed IP, firewall, database and permissions.
 - `compose.prod.yaml` is what runs on the server.
 - Each merge to `main` that passes CI publishes the image and deploys it. A deploy ends running games and interrupts the site for a few seconds.
-- The database is dumped to S3 every night and the last 7 days are kept.
+- RDS holds all the data, is reachable only from the server, and keeps 7 days of backups. The server holds none, so it can be replaced; re-run the last deploy job afterwards.
 
-To create or update the AWS side:
+Merging does not apply the template. To create or update the AWS side:
 
 ```sh
 aws cloudformation deploy --stack-name terminal-dungeon --template-file infra/aws.yaml \
   --capabilities CAPABILITY_IAM --region eu-north-1 --profile dungeon
 ```
 
-The database is on the server's own disk, so check what an update would replace first (add `--no-execute-changeset`). The ECR repository, the GitHub OIDC provider and the image-push role are not in the template.
-
-GitHub needs the secrets `AWS_ROLE_ARN` (push images) and `AWS_DEPLOY_ROLE_ARN` (deploy), and the variable `EC2_SERVER_ID`.
+The top of the template lists what has to exist first. GitHub needs the secrets `AWS_ROLE_ARN` (push images) and `AWS_DEPLOY_ROLE_ARN` (deploy).
 
 ## Tests
 

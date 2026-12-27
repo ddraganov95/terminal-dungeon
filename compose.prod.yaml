@@ -1,34 +1,19 @@
 # The live site. The deploy job (infra/aws.yaml, .github/workflows/ci.yml) runs
-# this on the server and sets IMAGE; DB_PASSWORD comes from the server's .env.
+# this on the server and sets IMAGE, DB_HOST and DB_PASSWORD. The database is RDS.
 name: terminal-dungeon
 
 services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: dungeon_admin
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
-      POSTGRES_DB: terminal_dungeon
-    volumes:
-      - db-data:/var/lib/postgresql/data
-    healthcheck:
-      # Over TCP: the image's temporary first-start server only listens on a socket.
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dungeon_admin -d terminal_dungeon"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-
   game:
     image: ${IMAGE:?}
     restart: unless-stopped
     # Longer than the server's 25 s shutdown budget, so games are saved.
     stop_grace_period: 30s
     environment:
-      DB_HOST: db
+      DB_HOST: ${DB_HOST:?}
       DB_USER: dungeon_admin
       DB_PASSWORD: ${DB_PASSWORD:?}
       DB_NAME: terminal_dungeon
+      DB_SSLMODE: require
       # HOST and PORT form the address in game redirects, so PORT is the public
       # HTTPS port. The game itself speaks plain HTTP here, behind Caddy.
       HOST: ${DOMAIN:-terminal-dungeon.duckdns.org}
@@ -38,9 +23,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    depends_on:
-      db:
-        condition: service_healthy
 
   caddy:
     image: caddy:2-alpine
@@ -60,5 +42,4 @@ configs:
       }
 
 volumes:
-  db-data:
   caddy-data:
