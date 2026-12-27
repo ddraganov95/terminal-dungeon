@@ -2,6 +2,7 @@ package game
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -100,8 +101,8 @@ func TestDisconnectPayloadCarriesAchievementProgress(t *testing.T) {
 	if len(payload.Achievements) == 0 {
 		t.Errorf("client achievement view missing from payload")
 	}
-	if g.AchievementEngine.ExportPlayerProgress("alice") != nil {
-		t.Errorf("session should be removed from the engine after disconnect")
+	if g.AchievementEngine.ExportPlayerProgress("alice") == nil {
+		t.Errorf("progress should stay in the engine: a page refresh does not load it again")
 	}
 }
 
@@ -141,4 +142,42 @@ func TestDestroyDisconnectsActivePlayersBeforeGameDestroy(t *testing.T) {
 	if !disconnected["alice"] || !disconnected["bob"] {
 		t.Errorf("disconnected %v, want alice and bob", disconnected)
 	}
+}
+
+// Events used to be counted in the background, so a kill just before leaving
+// was missing from the save.
+func TestDisconnectSavesLastAchievementEvent(t *testing.T) {
+	g := newTestGameWithCatalog(t, testCatalog(t))
+	addPlayerAt(t, g, "alice", Position{X: 10, Y: 10})
+	g.AchievementEngine.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))
+	g.AchievementEngine.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:goblin", Amount: 1})
+	g.HandlePlayerDisconnect("alice", DisconnectReasonPlayerQuit)
+
+	for _, ev := range drainServerEvents(g) {
+		if payload, ok := ev.Object.(PlayerDisconnectPayload); ok {
+			for _, dto := range payload.AchievementProgress {
+				if dto.AchievementID == achGoblin2 && len(dto.Progress) > 0 {
+					return
+				}
+			}
+		}
+	}
+	t.Fatal("the last kill is missing from the saved progress")
+}
+
+// The server answers after the database write, which can take longer than the
+// game waits. It must not get stuck, or the game is never removed.
+func TestLateDestroyAnswerDoesNotBlockServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newTestGame(t)
+		go g.Destroy(DestroyReasonIdleCheck)
+		ev := <-g.ServerEventChan
+		time.Sleep(time.Minute) // the game has stopped waiting
+		select {
+		case ev.RespChan <- nil:
+		default:
+			t.Error("nobody takes the late answer")
+		}
+		<-g.ServerEventChan // deactivate
+	})
 }

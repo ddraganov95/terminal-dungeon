@@ -150,7 +150,6 @@ type AchievementEngine struct {
 	activeListeners map[string]*int64
 	playerSessions  map[string]*PlayerProgress
 	serverEventChan chan ServerEvent
-	eventChan       chan AchievementEvent
 	gameDestroyChan <-chan struct{}
 }
 
@@ -160,25 +159,8 @@ func NewAchievementEngine(catalog *AchievementCatalog, destroyChan <-chan struct
 		invertedIndex:   catalog.InvertedIndex,
 		activeListeners: make(map[string]*int64),
 		playerSessions:  make(map[string]*PlayerProgress),
-		eventChan:       make(chan AchievementEvent, 256),
 		gameDestroyChan: destroyChan,
 		serverEventChan: serverEventChan,
-	}
-}
-
-func (e *AchievementEngine) StartEventProcessor() {
-	slog.Debug("achievement event processor started")
-	for {
-		select {
-		case <-e.gameDestroyChan:
-			slog.Debug("achievement event processor stopped, game destroyed")
-			return
-		case event, ok := <-e.eventChan:
-			if !ok {
-				return
-			}
-			e.evaluateEvent(event)
-		}
 	}
 }
 
@@ -229,6 +211,8 @@ func (e *AchievementEngine) LoadPlayerAchievements(playerID string, states []Ach
 	e.playerSessions[playerID] = p
 }
 
+// PublishEvent counts the event before it returns, so a save that follows
+// includes it.
 func (e *AchievementEngine) PublishEvent(event AchievementEvent) {
 	event.Key = strings.ToLower(event.Key)
 	e.RLock()
@@ -244,11 +228,7 @@ func (e *AchievementEngine) PublishEvent(event AchievementEvent) {
 		return
 	}
 
-	select {
-	case e.eventChan <- event:
-	default:
-		slog.Warn("achievement event dropped, buffer full", "key", event.Key)
-	}
+	e.evaluateEvent(event)
 }
 
 func (e *AchievementEngine) evaluateEvent(event AchievementEvent) {
@@ -494,12 +474,6 @@ func (e *AchievementEngine) ExportPlayerProgress(playerID string) []AchProgressD
 	}
 
 	return dtoList
-}
-
-func (e *AchievementEngine) RemovePlayerSession(playerID string) {
-	e.Lock()
-	defer e.Unlock()
-	delete(e.playerSessions, playerID)
 }
 
 func (e *AchievementEngine) GetAllDefinitions() []*AchievementDef {

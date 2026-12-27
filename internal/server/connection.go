@@ -142,7 +142,7 @@ func (server *Server) handleServerEvent(g *game.Game, event game.ServerEvent) bo
 		server.handlePlayerDisconnectEvent(g, event.PlayerID, event.ConnID, payload)
 	case game.EventTypeGameDestroy:
 		// Players still connected were disconnected by the game just
-		// before this event, so their sessions are already saved.
+		// before this event, so their sessions are already being saved.
 		err := server.handleGameFinalization(g, event.Value)
 		event.RespChan <- err
 	case game.EventTypeDeactivateGame:
@@ -173,20 +173,16 @@ func (server *Server) handleServerEvent(g *game.Game, event game.ServerEvent) bo
 
 		slog.Debug("triggering achievement unlock", "game_id", g.GameId, "user_id", userID, "achievement_id", event.Value)
 
-		ctx, cancel := context.WithTimeout(context.Background(), DBWriteTimeout)
-		err := server.db.CallFunction(ctx, "player_achievement_unlock", userID, event.Value)
-		cancel()
-
-		//ALWAYS capture and log the error returned by CallFunction
-		if err != nil {
-			slog.Error("failed to persist achievement unlock", "user_id", userID, "achievement_id", event.Value, "error", err)
-		} else {
-			slog.Debug("achievement unlock persisted", "user_id", userID)
-		}
+		server.runAsync("save achievement unlock", g.GameId, func(ctx context.Context) error {
+			return server.db.CallFunction(ctx, "player_achievement_unlock", userID, event.Value)
+		})
 		payload, ok := event.Object.(game.AchievementUnlockedPayload)
 		if ok {
 			if !payload.IsGlobalAnnouncement {
-				g.GameChat <- payload.Message
+				select {
+				case g.GameChat <- payload.Message:
+				default: // the game loop reads this, but may be waiting for us
+				}
 			}
 		}
 	case game.EventTypeLevelCompleted:
@@ -223,37 +219,38 @@ func (server *Server) handlePlayerDisconnectEvent(g *game.Game, playerID string,
 		connExists = false
 	}
 
-	var userStats any
-	saved := false
 	if !ok {
 		slog.Error("no user ID for player on disconnect, session not saved", "game_id", g.GameId, "player_id", playerID)
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), DBWriteTimeout)
-		stats, err := server.db.UpdatePlayerAfterDisconnect(ctx, userID, payload.Unsaved, payload.AchievementProgress)
-		cancel()
-		if err != nil {
-			slog.Error("failed to save player stats on disconnect", "game_id", g.GameId, "player_id", playerID, "error", err)
-		} else {
-			slog.Debug("session summary saved", "game_id", g.GameId, "player_id", playerID)
-			userStats, saved = stats, true
+		if connExists {
+			server.DisconnectPlayer(g, playerID, connection)
 		}
+		return
 	}
 
-	if !connExists {
-		return // socket already gone (closed tab) or replaced by a reconnect
-	}
-	if saved {
+	// In the background, so a slow database doesn't hold up the players who stay.
+	server.runAsync("save player session", g.GameId, func(ctx context.Context) error {
+		if connExists { // else the socket is gone (closed tab) or replaced by a reconnect
+			defer server.DisconnectPlayer(g, playerID, connection)
+		}
+		stats, err := server.db.UpdatePlayerAfterDisconnect(ctx, userID, payload.Unsaved, payload.AchievementProgress)
+		if err != nil {
+			return fmt.Errorf("player %s: %w", playerID, err)
+		}
+		if !connExists {
+			return nil
+		}
 		if err := connection.WriteJSON(map[string]any{
 			"type":         "session_summary",
 			"player_id":    playerID,
-			"user_stats":   userStats,
+			"user_stats":   stats,
 			"achievements": payload.Achievements,
 		}); err != nil {
 			slog.Debug("session summary not sent", "game_id", g.GameId, "player_id", playerID, "error", err)
 		}
-	}
-	server.DisconnectPlayer(g, playerID, connection)
+		return nil
+	})
 }
+
 func (server *Server) DisconnectPlayer(g *game.Game, playerID string, targetConn *GameWSConnection) {
 	server.mu.Lock()
 	if activeConn, exists := server.activeConns[playerID]; exists && activeConn.Conn == targetConn.Conn {

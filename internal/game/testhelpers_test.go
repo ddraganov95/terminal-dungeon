@@ -39,7 +39,7 @@ func newEmptyLevel() *Level {
 }
 
 // newTestGame builds a game WITHOUT starting any goroutines (no game loop,
-// no idle ticker, no achievement processor). Tests drive it via Tick/IdleTick.
+// no idle ticker). Tests drive it via Tick/IdleTick.
 // The level is replaced by an empty bordered level with no enemies.
 func newTestGame(t *testing.T) *Game {
 	t.Helper()

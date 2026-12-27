@@ -118,7 +118,7 @@ flowchart LR
 
 ### Game loop
 
-- **Goroutines.** Each game runs three goroutines: the game loop, an idle checker and an achievement processor. The server runs a fourth that handles events coming out of the game, such as saving a player who disconnected or broadcasting chat.
+- **Goroutines.** Each game runs two goroutines: the game loop and an idle checker. The server runs a third that handles events coming out of the game, such as saving a player who disconnected or broadcasting chat.
 - **The tick.** Each 30 ms tick runs under the game's mutex. In order, it processes queued input events, updates players, projectiles, enemies and effects, checks for a win or loss, and renders one frame for each player.
 - **Input and output.** Input reaches the loop through a bounded channel. Frames leave through a per-player channel with a non-blocking send, so a slow client can't stall the game.
 - **Request/reply events.** Connecting a player is sent to the loop as an event with a reply channel. The loop then makes the authoritative capacity check, which avoids races between two players joining at the same moment.

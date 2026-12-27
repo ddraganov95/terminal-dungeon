@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 	"uuid"
+
+	"unnamed-game/internal/game"
 )
 
 // A panicking DB write must not stop the worker: later writes still run.
@@ -52,5 +54,51 @@ func TestEnqueueDBWriteRefusedAfterStop(t *testing.T) {
 	s.asyncWG.Wait()
 	if ran {
 		t.Fatal("async save started after stop")
+	}
+}
+
+// Go stops the whole process when a map is read and written at the same time.
+// Run with -race.
+func TestFindGameWhileOthersJoin(t *testing.T) {
+	s := &Server{activeGames: map[uuid.UUID]*game.Game{}, playerSessions: map[string]uuid.UUID{}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 1000 {
+			s.mu.Lock()
+			s.playerSessions["bob"] = uuid.New()
+			s.activeGames[uuid.New()] = nil
+			s.mu.Unlock()
+		}
+	}()
+	for range 1000 {
+		s.FindGameByPlayerId("bob")
+	}
+	<-done
+}
+
+// The game loop reads GameChat, but it can itself be waiting for the listener.
+func TestUnlockMessageDoesNotBlockOnFullGameChat(t *testing.T) {
+	env := newTestEnv(t)
+	bob := env.newClient("bob")
+	env.srv.playerUsers["bob"] = bob.userID
+	g := game.CreateGame(uuid.New(), env.srv.achievementCat)
+	for range cap(g.GameChat) {
+		g.GameChat <- "x"
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		env.srv.handleServerEvent(g, game.ServerEvent{
+			Type: game.EventTypeAchievementUnlocked, PlayerID: "bob",
+			Value:  g.AchievementEngine.GetAllDefinitions()[0].ID.String(),
+			Object: game.AchievementUnlockedPayload{Message: "unlocked"},
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		<-g.GameChat // let it finish
+		t.Fatal("listener blocked on a full game chat")
 	}
 }
