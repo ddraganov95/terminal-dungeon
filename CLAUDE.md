@@ -7,6 +7,7 @@ Multiplayer dungeon crawler. The Go server owns all game state, renders each fra
 Run from the repo root. Config comes from environment variables or `.env` (see README "Running locally").
 
 ```sh
+go run ./cmd/server migrate         # updates the database; needed first, and after pulling new migrations
 go run ./cmd/server                 # serves ./web by a relative path, so run from the root
 docker compose up --build                    # server + Postgres in containers, localhost:8080
 docker compose --profile multi up --build    # two servers (8080, 8081) for routing between instances
@@ -28,7 +29,7 @@ TEST_DB_NAME=terminal_dungeon_test go test -tags "integration faultinject" -run 
 - `cmd/server` entry point (env, logging, signals)
 - `internal/server` HTTP API, WebSockets, chat, DB write queue, shutdown
 - `internal/game` game loop, levels, entities, combat, enemy AI, achievement engine. Does not import `internal/db`.
-- `internal/db` pgx access layer; `internal/db/schema` SQL applied at startup (has its own CLAUDE.md)
+- `internal/db` pgx access layer; `internal/db/migrations` Goose migrations (has its own CLAUDE.md)
 - `internal/safe` panic-recovering goroutine helpers
 - `internal/testutil` test DB helper (`pgtest`), `KnownBug` marker
 - `test/integration` end-to-end tests (build tag `integration`)
@@ -48,7 +49,7 @@ TEST_DB_NAME=terminal_dungeon_test go test -tags "integration faultinject" -run 
   - Log an error once, where it is handled (usually the handler), not again in the DB layer.
   - Lifecycle lines carry `game_id`, `player_id` and `conn_id` so one game can be followed through the logs.
   - Chat text is logged only at debug level. No per-tick or per-keypress lines.
-- SQL lives in `internal/db`. Multi-step writes use PL/pgSQL functions (`schema/02_functions`, called with `QueryOne` / `CallFunction`), pgx batches or `COPY`, inside one transaction.
+- SQL lives in `internal/db`. Multi-step writes use PL/pgSQL functions (defined in the migrations, called with `QueryOne` / `CallFunction`), pgx batches or `COPY`, inside one transaction.
 
 ## Working rules
 
@@ -97,7 +98,6 @@ Done one part at a time, each with its own plan and PR. Don't start an item unas
 
 - Review the staticcheck, gosec and govulncheck findings, then make the CI `analysis` job blocking (it only reports for now).
 - Fix joining a game on another server: `HandleWebSocket` ignores the `game_id` it is sent, so a redirected player has no session there and lands back in the lobby.
-- Goose migrations. The server stops applying the schema at startup. The migrations directory gets its own CLAUDE.md.
 - Authentication with Cognito: login, redirects, session expiry. Replaces the unsigned cookie.
 - Left over from PR #8: blocking DB work and `g.GameChat <-` sends in the game event listener; lobby chat over 70 characters is dropped silently; a player can have sessions on two servers at once.
 - Performance tests for the batch writes after a player disconnects and after a game ends.
@@ -106,7 +106,7 @@ Done one part at a time, each with its own plan and PR. Don't start an item unas
 
 ## Gotchas
 
-- **The schema is applied on every server start** (`db.InitSchema`, one transaction). There is no migration tool yet, so two instances starting at once can race on the same DDL. Planned: Goose migrations.
+- The server doesn't change the schema and refuses to start while migrations are pending. A deploy runs `server migrate` while the old version is still serving, so a migration must also work with the version before it.
 - The achievement catalog is loaded once at startup. New or changed achievement rows need a restart.
 - `faultinject` adds a chat command that panics the game loop. Never add that tag to a normal build.
 - Authentication is name-only and the session cookie is unsigned. Don't build on it as if it were secure.

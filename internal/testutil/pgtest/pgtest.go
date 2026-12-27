@@ -111,8 +111,8 @@ func lockDB(t testing.TB, cfg db.DBConfig) {
 	t.Cleanup(func() { conn.Close(context.Background()) }) // closing the session releases the lock
 }
 
-// Open returns a *db.Database on a freshly truncated test database with the
-// schema applied. The database is closed when the test ends.
+// Open returns a *db.Database on a freshly truncated test database with all
+// migrations applied. The database is closed when the test ends.
 func Open(t testing.TB) *db.Database {
 	t.Helper()
 	cfg := Config(t)
@@ -127,6 +127,9 @@ func Open(t testing.TB) *db.Database {
 		t.Fatalf("pgtest: open test db: %v", err)
 	}
 	t.Cleanup(database.Close)
+	if err := database.Migrate(ctx); err != nil {
+		t.Fatalf("pgtest: %v", err)
+	}
 	Reset(t, database)
 	return database
 }

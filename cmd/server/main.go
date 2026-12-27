@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"unnamed-game/internal/db"
 	"unnamed-game/internal/logging"
 	"unnamed-game/internal/server"
 
@@ -27,6 +28,16 @@ func main() {
 		stop()
 	}()
 
+	// "server migrate" updates the database and exits. It is a separate step so
+	// that a failed migration never takes down a running server.
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		if err := migrate(ctx); err != nil {
+			slog.Error("migration failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	//Initialize container
 	srv, err := server.NewServer(ctx)
 	if err != nil {
@@ -44,4 +55,13 @@ func main() {
 		slog.Error("server stopped with error", "error", err)
 		os.Exit(1)
 	}
+}
+
+func migrate(ctx context.Context) error {
+	database, err := db.NewDatabase()
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	return database.Migrate(ctx)
 }

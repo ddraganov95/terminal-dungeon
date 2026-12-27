@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     # Longer than the server's 25 s shutdown budget, so games are saved.
     stop_grace_period: 30s
-    environment:
+    environment: &game-env
       DB_HOST: ${DB_HOST:?}
       DB_USER: dungeon_admin
       DB_PASSWORD: ${DB_PASSWORD:?}
@@ -23,6 +23,14 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Run by the deploy before it replaces the game, so if a migration fails the
+  # old version keeps running. "up" ignores this service because of the profile.
+  migrate:
+    image: ${IMAGE:?}
+    profiles: [migrate]
+    command: [migrate]
+    environment: *game-env
 
   caddy:
     image: caddy:2-alpine

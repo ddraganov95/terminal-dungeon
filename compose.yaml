@@ -40,15 +40,25 @@ services:
       timeout: 3s
       retries: 30
 
+  # Updates the database, then exits. The servers start only if it succeeds.
+  migrate:
+    build: .
+    image: terminal-dungeon
+    command: [migrate]
+    environment: *server-env
+    depends_on:
+      db:
+        condition: service_healthy
+
   server1:
     <<: *server
     environment:
       <<: *server-env
       PORT: "8080"
     ports: ["8080:8080"]
-    depends_on:
-      db:
-        condition: service_healthy
+    depends_on: &after-migrate
+      migrate:
+        condition: service_completed_successfully
 
   server2:
     <<: *server
@@ -57,11 +67,7 @@ services:
       <<: *server-env
       PORT: "8081"
     ports: ["8081:8081"]
-    # Every server applies the schema at startup, and two doing it at once can
-    # fail, so this one waits for server1.
-    depends_on:
-      server1:
-        condition: service_healthy
+    depends_on: *after-migrate
 
 volumes:
   db-data:

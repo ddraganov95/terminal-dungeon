@@ -181,6 +181,8 @@ Resources:
                 - |
                   curl -fsS -o compose.new.yaml https://raw.githubusercontent.com/ddraganov95/unnamed-game/{{ sha }}/compose.prod.yaml
                   docker compose -f compose.new.yaml pull -q
+                  # Before the swap: a failed migration leaves the old version running.
+                  docker compose -f compose.new.yaml run --rm -T migrate
                   docker compose -f compose.new.yaml up -d --wait --wait-timeout 120 --remove-orphans
                   mv compose.new.yaml compose.prod.yaml
                   docker image prune -af

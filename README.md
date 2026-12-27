@@ -13,7 +13,7 @@ The Go server owns all game state. It simulates each game in its own goroutines,
 Work in progress. What exists today:
 
 - The game server, the game itself and the browser client (login, lobby, game screen).
-- Persistence in PostgreSQL, with the schema applied automatically at startup.
+- Persistence in PostgreSQL, with numbered schema migrations.
 - Unit, database and end-to-end integration tests.
 - A Docker image, and a Compose file that runs one or two servers with PostgreSQL locally.
 - CI on every pull request. Each merge to `main` that passes publishes the image to a private Amazon ECR registry, tagged `latest` and with the commit SHA.
@@ -136,7 +136,7 @@ flowchart LR
 
 ### Persistence
 
-- **Schema.** The SQL files are embedded in the binary with `go:embed` and applied in one transaction at startup. They are written to be idempotent (`CREATE ... IF NOT EXISTS`, `CREATE OR REPLACE`, `ON CONFLICT DO NOTHING` seeds).
+- **Schema.** Versioned [Goose](https://github.com/pressly/goose) migrations, embedded in the binary with `go:embed`. `server migrate` applies the pending ones, each in its own transaction and under a Postgres lock. The server itself never changes the schema and refuses to start while migrations are pending.
 - **Triggers.** Database triggers create default stat rows, add achievement points, and publish unlock notifications.
 - **Saving a session.** Each disconnect saves only what changed since the last save. Stats and achievement progress go to the database in a single transaction, sent as one pgx batch, so a player who quits and rejoins is not counted twice.
 - **Game events.** The game's event log is bulk-inserted with `COPY`. When a game ends, finalising its row, its stats and its remaining events happens in one transaction.
@@ -163,7 +163,7 @@ flowchart LR
 
 ## Tech stack
 
-- **Backend:** Go 1.27, standard library `net/http` routing, [gorilla/websocket](https://github.com/gorilla/websocket), [pgx v5](https://github.com/jackc/pgx)
+- **Backend:** Go 1.27, standard library `net/http` routing, [gorilla/websocket](https://github.com/gorilla/websocket), [pgx v5](https://github.com/jackc/pgx), [Goose](https://github.com/pressly/goose)
 - **Database:** PostgreSQL (PL/pgSQL functions, triggers, JSONB, window functions, `LISTEN/NOTIFY`)
 - **Frontend:** plain HTML, CSS and JavaScript, [xterm.js](https://xtermjs.org/)
 - **Testing:** Go `testing`, `-race`, [goleak](https://github.com/uber-go/goleak)
@@ -175,7 +175,7 @@ cmd/server/          entry point: env, logging, signal handling
 internal/server/     HTTP API, WebSockets, chat, DB write queue, shutdown, request logging
 internal/game/       game loop, levels, entities, combat, enemies/AI, achievement engine
 internal/db/         PostgreSQL access layer
-internal/db/schema/  SQL tables, functions, triggers, seeds, indexes (embedded, applied at startup)
+internal/db/migrations/  Goose migrations: tables, functions, triggers, seeds, indexes (embedded)
 internal/safe/       panic-recovering goroutine helpers
 internal/logging/    JSON slog setup
 internal/testutil/   test database helper, known-bug marker
@@ -202,13 +202,19 @@ web/                 browser client (login, lobby, game screen)
    | `PORT` | `8080` | HTTP port |
    | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
-3. Start the server from the repo root (static files are served from `./web`):
+3. Create the schema and the seed achievements. Run this again after pulling new migrations:
+
+   ```sh
+   go run ./cmd/server migrate
+   ```
+
+4. Start the server from the repo root (static files are served from `./web`):
 
    ```sh
    go run ./cmd/server
    ```
 
-4. Open http://localhost:8080, pick a name and start a game. The schema and the seed achievements are created on first start.
+5. Open http://localhost:8080, pick a name and start a game.
 
 ## Running with Docker
 
@@ -244,7 +250,7 @@ The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, w
 
 - `infra/aws.yaml` is the CloudFormation template: server, fixed IP, firewall, database and permissions.
 - `compose.prod.yaml` is what runs on the server.
-- Each merge to `main` that passes CI publishes the image and deploys it. A deploy ends running games and interrupts the site for a few seconds.
+- Each merge to `main` that passes CI publishes the image and deploys it. A deploy ends running games and interrupts the site for a few seconds. It applies database migrations first; if one fails, the old version keeps running.
 - RDS holds all the data, is reachable only from the server, and keeps 1 day of automatic backups (the AWS Free plan refuses 7), so take a manual snapshot before risky changes. The server holds none, so it can be replaced; re-run the last deploy job afterwards.
 
 Merging does not apply the template. To create or update the AWS side:

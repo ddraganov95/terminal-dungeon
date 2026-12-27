@@ -2,23 +2,16 @@ package db
 
 import (
 	"context"
-	"embed"
-	_ "embed"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-//go:embed all:schema
-var schemaFS embed.FS
 
 type Database struct {
 	pool *pgxpool.Pool
@@ -43,7 +36,8 @@ func NewDatabase() (*Database, error) {
 	return NewDatabaseFromConfig(context.Background(), LoadConfig())
 }
 
-// NewDatabaseFromConfig connects with an explicit config, pings, and applies the schema.
+// NewDatabaseFromConfig connects with an explicit config and pings. It does not
+// touch the schema; see Migrate.
 func NewDatabaseFromConfig(ctx context.Context, config DBConfig) (*Database, error) {
 
 	poolConfig, err := pgxpool.ParseConfig(config.ConnString())
@@ -64,10 +58,6 @@ func NewDatabaseFromConfig(ctx context.Context, config DBConfig) (*Database, err
 		pool.Close()
 		return nil, fmt.Errorf("database ping failed: %w", err)
 	}
-	if err := InitSchema(ctx, pool); err != nil {
-		return nil, err
-	}
-	slog.Info("users table schema updated")
 	return &Database{pool: pool}, nil
 }
 
@@ -76,42 +66,7 @@ func (db *Database) Pool() *pgxpool.Pool { return db.pool }
 
 // Close releases all pool connections.
 func (db *Database) Close() { db.pool.Close() }
-func InitSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to begin schema transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
 
-	// fs.WalkDir processes directories and files in lexical (alphabetical) order
-	err = fs.WalkDir(schemaFS, "schema", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// Skip directories and any non-SQL files
-		if d.IsDir() || filepath.Ext(path) != ".sql" {
-			return nil
-		}
-
-		sqlBytes, err := schemaFS.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("failed to read embedded file %s: %w", path, err)
-		}
-
-		if _, err := tx.Exec(ctx, string(sqlBytes)); err != nil {
-			return fmt.Errorf("failed executing %s: %w", path, err)
-		}
-
-		return nil
-	})
-
-	if err != nil {
-		return err
-	}
-
-	return tx.Commit(ctx)
-}
 func LoadConfig() DBConfig {
 	return DBConfig{
 		Host:           GetEnv("DB_HOST", "localhost"),
