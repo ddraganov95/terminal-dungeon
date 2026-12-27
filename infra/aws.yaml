@@ -1,0 +1,229 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Terminal Dungeon - one server running the game, Postgres and Caddy
+
+# Create or update (see README "Deployment"):
+#   aws cloudformation deploy --stack-name terminal-dungeon --template-file infra/aws.yaml \
+#     --capabilities CAPABILITY_IAM --region eu-north-1 --profile dungeon
+#
+# Not in this stack, created by hand: the ECR repository "terminal-dungeon", the
+# GitHub OIDC provider, and the role that pushes images.
+
+Parameters:
+  GitHubSubject:
+    Type: String
+    Default: repo:ddraganov95@145489150/unnamed-game@1340692100:ref:refs/heads/main
+    Description: The GitHub token subject allowed to deploy (this repository, main only)
+  # Pinned on purpose. The database is on the server's disk, and a changed image
+  # ID replaces the server.
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Default: ami-0a925b514f77b3e1e
+    Description: Amazon Linux 2023, x86_64, eu-north-1
+
+Resources:
+  Backups:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: keep-7-days
+            Status: Enabled
+            ExpirationInDays: 7
+
+  WebOnly:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Web ports only
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Remote access and deploys go through Systems Manager; there is no SSH.
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: pull-image-and-back-up
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/terminal-dungeon
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub ${Backups.Arn}/*
+
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: t3.micro
+      IamInstanceProfile: !Ref ServerProfile
+      SecurityGroupIds: [!GetAtt WebOnly.GroupId]
+      DisableApiTermination: true
+      # "unlimited", the t3 default, can bill extra when the CPU stays busy.
+      CreditSpecification: {CPUCredits: standard}
+      # Hop limit 1 keeps the containers from reaching the server's AWS role.
+      MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1}
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {VolumeSize: 10, VolumeType: gp3, Encrypted: true}
+      Tags:
+        - {Key: Name, Value: terminal-dungeon}
+      # Runs once, on first boot. Later edits don't reach an existing server.
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+
+          # Swap, because the server has only 1 GB of memory.
+          dd if=/dev/zero of=/swapfile bs=1M count=1024
+          chmod 600 /swapfile
+          mkswap /swapfile
+          swapon /swapfile
+          echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+          dnf install -y docker
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          cd /usr/local/lib/docker/cli-plugins
+          curl -fsSL -o docker-compose https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64
+          echo "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  docker-compose" | sha256sum -c -
+          chmod +x docker-compose
+          echo '{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}' > /etc/docker/daemon.json
+          systemctl enable --now docker
+
+          mkdir -p /opt/terminal-dungeon
+          cd /opt/terminal-dungeon
+          (umask 077; echo "DB_PASSWORD=$(openssl rand -hex 24)" > .env)
+
+          cat > backup.sh <<'EOF'
+          #!/bin/bash
+          # Dumps to a file first, so a failed dump is never uploaded.
+          set -euo pipefail
+          dump=$(mktemp)
+          trap 'rm -f "$dump"' EXIT
+          docker exec terminal-dungeon-db-1 pg_dump -U dungeon_admin -Fc terminal_dungeon > "$dump"
+          aws s3 cp --only-show-errors "$dump" "s3://${Backups}/$(date -u +%Y-%m-%dT%H%MZ).dump"
+          EOF
+          chmod +x backup.sh
+
+          cat > /etc/systemd/system/backup.service <<'EOF'
+          [Service]
+          Type=oneshot
+          ExecStart=/opt/terminal-dungeon/backup.sh
+          EOF
+          cat > /etc/systemd/system/backup.timer <<'EOF'
+          [Timer]
+          OnCalendar=*-*-* 03:00:00
+          Persistent=true
+          [Install]
+          WantedBy=timers.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable --now backup.timer
+          touch ready
+
+  Address:
+    Type: AWS::EC2::EIP
+    Properties:
+      InstanceId: !Ref Server
+      Tags:
+        - {Key: Name, Value: terminal-dungeon}
+
+  # The only thing GitHub may run on the server: deploy one commit's image.
+  Deploy:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: deploy-terminal-dungeon
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Deploy one published image of Terminal Dungeon
+        parameters:
+          sha:
+            type: String
+            description: Full commit SHA, which is also the image tag
+            allowedPattern: "^[0-9a-f]{40}$"
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: "300"
+              runCommand:
+                - |
+                  #!/bin/bash
+                  set -euo pipefail
+                  cd /opt/terminal-dungeon
+                  [ -f ready ] || { echo "first-boot setup has not finished"; exit 1; }
+                - !Sub |
+                  registry=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
+                  export IMAGE=$registry/terminal-dungeon:{{ sha }}
+                  aws ecr get-login-password --region ${AWS::Region} | docker login -u AWS --password-stdin $registry
+                - |
+                  curl -fsS -o compose.new.yaml https://raw.githubusercontent.com/ddraganov95/unnamed-game/{{ sha }}/compose.prod.yaml
+                  docker compose -f compose.new.yaml pull -q
+                  docker compose -f compose.new.yaml up -d --wait --wait-timeout 120 --remove-orphans
+                  mv compose.new.yaml compose.prod.yaml
+                  docker image prune -af
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref GitHubSubject
+      Policies:
+        - PolicyName: run-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/${Deploy}
+                  - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: "*"
+
+Outputs:
+  PublicIp: {Value: !Ref Address}
+  ServerId: {Value: !Ref Server}
+  DeployRoleArn: {Value: !GetAtt DeployRole.Arn}
+  BackupBucket: {Value: !Ref Backups}

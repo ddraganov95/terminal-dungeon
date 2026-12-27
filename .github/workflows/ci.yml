@@ -112,6 +112,38 @@ jobs:
           docker build --provenance=false -t "$IMAGE:latest" -t "$IMAGE:${{ github.sha }}" .
           docker push --all-tags "$IMAGE"
 
+  # Runs the "deploy-terminal-dungeon" document from infra/aws.yaml on the
+  # server. The role can run nothing else.
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # lets the job request a short-lived AWS login
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+      - name: Deploy
+        env:
+          SERVER_ID: ${{ vars.EC2_SERVER_ID }}
+        run: |
+          id=$(aws ssm send-command --document-name deploy-terminal-dungeon \
+            --instance-ids "$SERVER_ID" --parameters "sha=$GITHUB_SHA" \
+            --query Command.CommandId --output text)
+          status=Pending
+          while [[ $status =~ ^(Pending|InProgress|Delayed)$ ]]; do
+            sleep 5
+            status=$(aws ssm get-command-invocation --command-id "$id" \
+              --instance-id "$SERVER_ID" --query Status --output text)
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$SERVER_ID" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text
+          [ "$status" = Success ]
+      - name: Check the live site
+        run: curl -fsS --max-time 10 --retry 5 --retry-all-errors -o /dev/null https://terminal-dungeon.duckdns.org/
+
   # Report only for now: these tools have open findings in existing code. Once
   # those are reviewed, remove continue-on-error so new findings fail the run.
   analysis:
