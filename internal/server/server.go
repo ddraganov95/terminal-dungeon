@@ -211,12 +211,15 @@ func (srv *Server) RegisterRoutes(webDir string) {
 	})
 }
 
+// FindGameById must be called with server.mu held.
 func (server *Server) FindGameById(gameId uuid.UUID) (*game.Game, bool) {
 	g, exists := server.activeGames[gameId]
 	return g, exists
 }
 
 func (server *Server) FindGameByPlayerId(playerId string) (*game.Game, bool) {
+	server.mu.RLock()
+	defer server.mu.RUnlock()
 	if gameId, exists := server.playerSessions[playerId]; exists {
 		return server.FindGameById(gameId)
 	}

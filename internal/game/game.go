@@ -272,7 +272,7 @@ func (game *Game) destroyLocked(reason DestroyReason) {
 		game.HandlePlayerDisconnect(p.GetID(), DisconnectReasonGameDestroyed)
 	}
 	close(game.DestroyChan)
-	dcChan := make(chan error)
+	dcChan := make(chan error, 1) // buffered: the answer may come after we stop waiting
 	game.ServerEventChan <- ServerEvent{
 		Type:     EventTypeGameDestroy,
 		Value:    reasonText,
@@ -399,13 +399,14 @@ func (game *Game) HandlePlayerDisconnect(playerID string, reason DisconnectReaso
 	if player, exists := game.GetActivePlayerById(playerID); exists {
 		player.PlayerState = StateDisconnected
 		player.stopPlayTime()
+		game.AchievementEngine.processQueuedEvents() // the save must include them
+		// The engine keeps the player's progress: after a page refresh they come
+		// back without joining, so nothing would load it again.
 		payload := PlayerDisconnectPayload{
-			Unsaved: player.TakeUnsavedSummary(),
-			// Export before RemovePlayerSession, which discards the progress.
+			Unsaved:             player.TakeUnsavedSummary(),
 			AchievementProgress: game.AchievementEngine.ExportPlayerProgress(playerID),
 			Achievements:        game.AchievementEngine.BuildClientAchievementPayload(playerID),
 		}
-		game.AchievementEngine.RemovePlayerSession(playerID)
 		game.Level.RemoveEntity(player)
 		game.ServerEventChan <- ServerEvent{PlayerID: playerID, Type: EventTypeDisconnect, ConnID: player.ConnID, Object: payload}
 		slog.Info("player disconnected", "game_id", game.GameId, "player_id", playerID, "conn_id", player.ConnID, "reason", reason.String())

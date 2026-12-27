@@ -151,6 +151,8 @@ type AchievementEngine struct {
 	playerSessions  map[string]*PlayerProgress
 	serverEventChan chan ServerEvent
 	eventChan       chan AchievementEvent
+	eventsQueued    chan struct{} // wakes StartEventProcessor
+	processMu       sync.Mutex    // held while evaluating queued events
 	gameDestroyChan <-chan struct{}
 }
 
@@ -161,6 +163,7 @@ func NewAchievementEngine(catalog *AchievementCatalog, destroyChan <-chan struct
 		activeListeners: make(map[string]*int64),
 		playerSessions:  make(map[string]*PlayerProgress),
 		eventChan:       make(chan AchievementEvent, 256),
+		eventsQueued:    make(chan struct{}, 1),
 		gameDestroyChan: destroyChan,
 		serverEventChan: serverEventChan,
 	}
@@ -173,11 +176,23 @@ func (e *AchievementEngine) StartEventProcessor() {
 		case <-e.gameDestroyChan:
 			slog.Debug("achievement event processor stopped, game destroyed")
 			return
-		case event, ok := <-e.eventChan:
-			if !ok {
-				return
-			}
+		case <-e.eventsQueued:
+			e.processQueuedEvents()
+		}
+	}
+}
+
+// processQueuedEvents evaluates everything published so far. When it returns,
+// no earlier event is still being evaluated by another goroutine.
+func (e *AchievementEngine) processQueuedEvents() {
+	e.processMu.Lock()
+	defer e.processMu.Unlock()
+	for {
+		select {
+		case event := <-e.eventChan:
 			e.evaluateEvent(event)
+		default:
+			return
 		}
 	}
 }
@@ -246,6 +261,10 @@ func (e *AchievementEngine) PublishEvent(event AchievementEvent) {
 
 	select {
 	case e.eventChan <- event:
+		select {
+		case e.eventsQueued <- struct{}{}:
+		default: // already awake
+		}
 	default:
 		slog.Warn("achievement event dropped, buffer full", "key", event.Key)
 	}

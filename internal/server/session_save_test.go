@@ -112,3 +112,61 @@ func TestAchievementProgressSavedOnQuit(t *testing.T) {
 		t.Fatal("no achievement progress saved after quit")
 	}
 }
+
+// A refresh closes the socket and opens a new one without joining again.
+func TestAchievementProgressSurvivesPageRefresh(t *testing.T) {
+	env := newTestEnv(t)
+	alice, ws, id := twoPlayerGame(t, env)
+	g, _ := env.game(id)
+	ws.conn.Close()
+	if !waitUntil(defaultWait, func() bool { return len(activePlayers(g)) == 1 }) {
+		t.Fatal("alice still active after closing the socket")
+	}
+	ws = alice.mustDial("/ws")
+	ws.waitFor(t, defaultWait, "frame after refresh", isFrame)
+
+	g.AchievementEngine.PublishEvent(game.AchievementEvent{PlayerIDs: []string{"alice"}, Key: "kill:goblin", Amount: 3})
+	ws.send(t, "q")
+	ws.waitFor(t, defaultWait, "summary", isJSONType("session_summary"))
+	var rows int
+	env.db.Pool().QueryRow(context.Background(),
+		"SELECT count(*) FROM player_achievements_progress WHERE user_id=$1", alice.userID).Scan(&rows)
+	if rows == 0 {
+		t.Fatal("no achievement progress saved after a refresh")
+	}
+}
+
+// One player's slow save must not hold up the rest of the game.
+func TestSlowDatabaseDoesNotBlockGameEvents(t *testing.T) {
+	for name, trigger := range map[string]func(g *game.Game, bob *wsConn){
+		"player quits": func(_ *game.Game, bob *wsConn) { bob.conn.Close() },
+		"achievement unlock": func(g *game.Game, _ *wsConn) {
+			def := g.AchievementEngine.GetAllDefinitions()[0]
+			g.ServerEventChan <- game.ServerEvent{Type: game.EventTypeAchievementUnlocked, PlayerID: "bob", Value: def.ID.String()}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t)
+			alice, bob := env.newClient("alice"), env.newClient("bob")
+			id := alice.createGame()
+			bob.join(id)
+			aliceWS, bobWS := alice.mustDial("/ws"), bob.mustDial("/ws")
+			aliceWS.waitFor(t, defaultWait, "alice frame", isFrame)
+			bobWS.waitFor(t, defaultWait, "bob frame", isFrame)
+			g, _ := env.game(id)
+
+			tx, err := env.db.Pool().Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			if _, err := tx.Exec(t.Context(), "LOCK TABLE user_stats, player_achievements"); err != nil {
+				t.Fatal(err)
+			}
+			trigger(g, bobWS)
+			time.Sleep(200 * time.Millisecond) // the save is now waiting for the lock
+			aliceWS.send(t, "c")
+			aliceWS.waitFor(t, 2*time.Second, "copied game ID", isJSONType("copy_clipboard"))
+		})
+	}
+}
