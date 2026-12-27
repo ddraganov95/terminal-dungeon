@@ -20,6 +20,7 @@ The Go server owns all game state. It simulates each game in its own goroutines,
 - **Real accounts:** Amazon Cognito with email or Google (OAuth with PKCE), and guests with one click. The game never sees a password. [Login](#login)
 - **Achievements as data:** a new one is a database row with AND/OR requirements, not new code. [Achievement engine](#achievement-engine)
 - **Tested against the real thing:** unit, race-detector and end-to-end tests with real servers and a real PostgreSQL, on every pull request. [Tests](#tests)
+- **Measured under load:** one small AWS server (t3.micro, 2 vCPU, 1 GB) runs 100 players in 50 games at the full 33 frames a second. [Performance](#performance)
 - **Deployed automatically:** each merge that passes CI goes live on AWS, which is described in CloudFormation. [Deployment](#deployment)
 
 ## Gameplay
@@ -303,6 +304,48 @@ Other notes:
 - Set `GAME_TEST_LOGS=1` to see server logs during integration tests.
 - The `faultinject` build tag adds a chat command that panics the game loop. It is never compiled into a normal build.
 
+## Performance
+
+### Live server
+
+Bots played on the live site over HTTPS, two per game, moving and attacking all the time. The site runs on one t3.micro (2 vCPU, 1 GB) with a db.t4g.micro database. The game sends 33.3 frames a second, 30 ms apart.
+
+| Players | Frames per second | Slowest 1% of gaps between frames | Failed requests |
+|---|---|---|---|
+| 26 | 33.3 | 33 ms | 0 |
+| 50 | 33.3 | 36 ms | 0 |
+| 100 | 33.1 | 53 ms | 0 |
+| 150 | 28.0 | 170 ms | 0 |
+
+- **The CPU is the limit.** Each player costs about 2% of one vCPU and 20 kB/s of traffic. Compression makes the frames about 24 times smaller.
+- **100 players is a peak, not an all-day load.** A t3.micro runs at full speed only while it has CPU credits: by calculation, about 2.5 hours with 100 players when they are full. Around 10 players can play non-stop without using them up.
+
+### Database
+
+Measured with 100,000 players, 20,000 games and 1 million game events, on PostgreSQL 16 limited to two threads of a desktop CPU (Ryzen 5 7600X) and 1 GB of memory. "Typical" is the median and "slowest 1%" the 99th percentile with one client; the last column is with 20 clients at once.
+
+| Operation | Typical | Slowest 1% | Calls per second |
+|---|---|---|---|
+| Check a login session (every request) | 0.3 ms | 0.4 ms | 20,600 |
+| Load a profile | 0.3 ms | 0.4 ms | 18,200 |
+| Load achievements | 0.3 ms | 0.5 ms | 14,700 |
+| Create a game | 0.8 ms | 1.0 ms | 10,300 |
+| Send a global chat message | 0.8 ms | 0.9 ms | 1,800 |
+| Save a player's session: stats and 5 achievements, one transaction | 1.5 ms | 2.0 ms | 4,100 |
+| Save a finished game: result, stats and 50 events, one transaction | 2.5 ms | 3.1 ms | 1,300 |
+| Leaderboard page | 74 ms | 77 ms | 22 |
+
+The leaderboard is the slow one: it ranks every player on each request.
+
+```sh
+# Every database operation, about a minute. Wipes TEST_DB_NAME, like the tests.
+TEST_DB_NAME=terminal_dungeon_test go test -run '^$' -bench Database -benchtime 500ms ./internal/db
+
+# How many players a running server can take. Creates guests on that server.
+LOAD_URL=http://localhost:8080 LOAD_PLAYERS=50,100,200 \
+  go test -tags integration -count=1 -v -run 'TestLoad$' ./test/integration/
+```
+
 ## HTTP API
 
 | Method | Path | Description |
@@ -325,7 +368,6 @@ Other notes:
 
 ## Roadmap
 
-- Performance tests for saving sessions and finished games
 - Announcements for global achievements written by Claude
 - An offline page for when the server is down
 - Turn a guest into a full account, delete an account, change a name
