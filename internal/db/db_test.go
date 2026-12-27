@@ -38,10 +38,8 @@ func TestMigrateTwiceChangesNothing(t *testing.T) {
 func TestMigrateAdoptsDatabaseWithoutHistory(t *testing.T) {
 	d := pgtest.Open(t)
 	ctx := ctxT(t)
-	if _, err := d.UpsertUser(ctx, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	dropMigrationHistory(t, d)
+	mustUser(t, d, "alice")
+	rewindMigrations(t, d)
 
 	if err := d.CheckMigrated(ctx); err == nil {
 		t.Fatal("CheckMigrated passed with a pending migration")
@@ -59,9 +57,14 @@ func TestMigrateAdoptsDatabaseWithoutHistory(t *testing.T) {
 	}
 }
 
-func dropMigrationHistory(t *testing.T, d *db.Database) {
+// rewindMigrations puts the database back to how it was before Goose. When you
+// add a migration, undo it here.
+func rewindMigrations(t *testing.T, d *db.Database) {
 	t.Helper()
-	if _, err := d.Pool().Exec(ctxT(t), "DROP TABLE goose_db_version"); err != nil {
+	if _, err := d.Pool().Exec(ctxT(t), `
+		DROP TABLE goose_db_version, sessions;
+		DROP INDEX users_player_id_lower;
+		ALTER TABLE users DROP COLUMN is_guest;`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -83,7 +86,7 @@ func TestUsersTableHasOnlyIdentityColumns(t *testing.T) {
 		rows.Scan(&c)
 		cols = append(cols, c)
 	}
-	want := []string{"user_id", "player_id", "last_login", "created_at"}
+	want := []string{"user_id", "player_id", "last_login", "created_at", "is_guest"}
 	if strings.Join(cols, ",") != strings.Join(want, ",") {
 		t.Fatalf("users columns = %v, want %v", cols, want)
 	}
@@ -92,7 +95,7 @@ func TestUsersTableHasOnlyIdentityColumns(t *testing.T) {
 // Two deploys, or two servers' migrate steps, may run at the same time.
 func TestMigrateConcurrently(t *testing.T) {
 	d := pgtest.Open(t)
-	dropMigrationHistory(t, d)
+	rewindMigrations(t, d)
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
@@ -115,73 +118,174 @@ func TestMigrateConcurrently(t *testing.T) {
 // Users
 // ---------------------------------------------------------------------------
 
-func TestUpsertUserCreatesStatsAndUpdatesLogin(t *testing.T) {
+func TestCreateUser(t *testing.T) {
 	d := pgtest.Open(t)
 	ctx := ctxT(t)
-	first, err := d.UpsertUser(ctx, "alice")
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := mustUser(t, d, "Alice")
 	var statsRows int
-	d.Pool().QueryRow(ctx, "SELECT count(*) FROM user_stats WHERE user_id=$1", first.UserID).Scan(&statsRows)
+	d.Pool().QueryRow(ctx, "SELECT count(*) FROM user_stats WHERE user_id=$1", id).Scan(&statsRows)
 	if statsRows != 1 {
 		t.Fatalf("user_stats rows=%d want 1 (trigger)", statsRows)
 	}
-	var login1 time.Time
-	d.Pool().QueryRow(ctx, "SELECT last_login FROM users WHERE user_id=$1", first.UserID).Scan(&login1)
+	for _, name := range []string{"Alice", "alice"} {
+		if err := d.CreateUser(ctx, uuid.New(), name); !errors.Is(err, db.ErrNameTaken) {
+			t.Errorf("second %q: %v, want ErrNameTaken", name, err)
+		}
+	}
+	if err := d.CreateUser(ctx, uuid.New(), strings.Repeat("x", 21)); err == nil {
+		t.Error("expected error for player_id > 20 chars")
+	}
+}
 
-	time.Sleep(10 * time.Millisecond)
-	second, err := d.UpsertUser(ctx, "alice")
+func TestCreateUserConcurrentSameName(t *testing.T) {
+	d := pgtest.Open(t)
+	errs := make([]error, 20)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() { errs[i] = d.CreateUser(ctxT(t), uuid.New(), "racer") })
+	}
+	wg.Wait()
+	created := 0
+	for i, err := range errs {
+		if err == nil {
+			created++
+		} else if !errors.Is(err, db.ErrNameTaken) {
+			t.Errorf("create %d: %v", i, err)
+		}
+	}
+	if created != 1 {
+		t.Fatalf("%d players got the same name, want 1", created)
+	}
+}
+
+func TestSessions(t *testing.T) {
+	d := pgtest.Open(t)
+	ctx := ctxT(t)
+	id := uuid.New()
+	token, err := d.CreateSession(ctx, id) // first login: no users row yet
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.UserID != first.UserID {
-		t.Fatalf("re-login created a new user id")
+	if u, err := d.FetchSession(ctx, token); err != nil || u.UserID != id || u.PlayerID != "" {
+		t.Fatalf("session before the name: %+v, %v", u, err)
 	}
-	var login2 time.Time
-	d.Pool().QueryRow(ctx, "SELECT last_login FROM users WHERE user_id=$1", first.UserID).Scan(&login2)
+	if err := d.CreateUser(ctx, id, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := d.FetchSession(ctx, token); err != nil || u.PlayerID != "alice" || u.IsGuest {
+		t.Fatalf("session after the name: %+v, %v", u, err)
+	}
+
+	var login1, login2 time.Time
+	const lastLogin = "SELECT last_login FROM users WHERE user_id=$1"
+	d.Pool().QueryRow(ctx, lastLogin, id).Scan(&login1)
+	second, err := d.CreateSession(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Pool().QueryRow(ctx, lastLogin, id).Scan(&login2)
 	if !login2.After(login1) {
 		t.Errorf("last_login not updated: %v -> %v", login1, login2)
 	}
+
+	var stored int
+	d.Pool().QueryRow(ctx, "SELECT count(*) FROM sessions WHERE token_hash=$1", []byte(token)).Scan(&stored)
+	if stored != 0 {
+		t.Error("the token itself is stored, want only its hash")
+	}
+
+	if err := d.DeleteSession(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.FetchSession(ctx, token); !errors.Is(err, db.ErrNoSession) {
+		t.Errorf("after logout: %v, want ErrNoSession", err)
+	}
+	if _, err := d.FetchSession(ctx, second); err != nil {
+		t.Errorf("logout ended the session of another browser: %v", err)
+	}
+	d.Pool().Exec(ctx, "UPDATE sessions SET expires_at = now() - interval '1 second'")
+	if _, err := d.FetchSession(ctx, second); !errors.Is(err, db.ErrNoSession) {
+		t.Errorf("expired: %v, want ErrNoSession", err)
+	}
 }
 
-func TestUpsertUserConcurrentSameName(t *testing.T) {
+func TestDeleteExpiredLogins(t *testing.T) {
 	d := pgtest.Open(t)
-	const n = 20
-	ids := make([]uuid.UUID, n)
-	errs := make([]error, n)
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			ref, err := d.UpsertUser(ctxT(t), "racer")
-			errs[i] = err
-			if err == nil {
-				ids[i] = ref.UserID
+	ctx := ctxT(t)
+	guest := func(days int, session bool) uuid.UUID {
+		g, err := d.CreateGuest(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if session {
+			if _, err := d.CreateSession(ctx, g.UserID); err != nil {
+				t.Fatal(err)
 			}
-		}(i)
-	}
-	wg.Wait()
-	for i := range ids {
-		if errs[i] != nil {
-			t.Fatalf("upsert %d: %v", i, errs[i])
 		}
-		if ids[i] != ids[0] {
-			t.Fatalf("concurrent upserts returned different ids")
+		if _, err := d.Pool().Exec(ctx, "UPDATE users SET created_at = now() - make_interval(days => $2) WHERE user_id=$1", g.UserID, days); err != nil {
+			t.Fatal(err)
+		}
+		return g.UserID
+	}
+	gone := guest(9, false)
+	alice := mustUser(t, d, "alice")
+	keep := map[string]uuid.UUID{
+		"recent guest who logged out": guest(7, false),
+		"old guest still logged in":   guest(9, true),
+		"old player without session":  alice,
+	}
+	if _, err := d.Pool().Exec(ctx, "UPDATE users SET created_at = now() - interval '1 year' WHERE user_id=$1", alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool().Exec(ctx, "INSERT INTO sessions VALUES ('old', $1, now() - interval '1 second')", alice); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.DeleteExpiredLogins(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exists := func(id uuid.UUID) (found bool) {
+		d.Pool().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE user_id=$1)", id).Scan(&found)
+		return found
+	}
+	if exists(gone) {
+		t.Error("old guest without a session was kept")
+	}
+	for who, id := range keep {
+		if !exists(id) {
+			t.Errorf("deleted: %s", who)
 		}
 	}
-	var rows int
-	d.Pool().QueryRow(ctxT(t), "SELECT count(*) FROM users WHERE player_id='racer'").Scan(&rows)
-	if rows != 1 {
-		t.Fatalf("users rows=%d want 1", rows)
+	var expired int
+	d.Pool().QueryRow(ctx, "SELECT count(*) FROM sessions WHERE expires_at < now()").Scan(&expired)
+	if expired != 0 {
+		t.Errorf("%d expired sessions left", expired)
 	}
 }
 
-func TestUpsertUserRejectsLongName(t *testing.T) {
+func TestLeaderboardSkipsGuests(t *testing.T) {
 	d := pgtest.Open(t)
-	if _, err := d.UpsertUser(ctxT(t), strings.Repeat("x", 21)); err == nil {
-		t.Fatal("expected error for player_id > 20 chars")
+	ctx := ctxT(t)
+	alice := mustUser(t, d, "alice")
+	guest, err := d.CreateGuest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool().Exec(ctx, "UPDATE user_stats SET highest_score=1000 WHERE user_id=$1", guest.UserID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := d.FetchLeaderboardPage(ctx, 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := d.FetchUserLeaderboard(ctx, guest.UserID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rows := range map[string][]db.UserLeaderboardView{"page": page, "guest's own": own} {
+		if len(rows) != 1 || rows[0].UserID != alice || rows[0].Rank != 1 {
+			t.Errorf("%s leaderboard = %+v, want only alice at rank 1", name, rows)
+		}
 	}
 }
 
@@ -631,8 +735,8 @@ func TestDBCallsRespectCancelledContext(t *testing.T) {
 	if err := d.InsertNewGame(ctx, uuid.NewV7(), "h:1"); err == nil {
 		t.Errorf("InsertNewGame with cancelled ctx should fail")
 	}
-	if _, err := d.UpsertUser(ctx, "x"); err == nil {
-		t.Errorf("UpsertUser with cancelled ctx should fail")
+	if err := d.CreateUser(ctx, uuid.New(), "x"); err == nil {
+		t.Errorf("CreateUser with cancelled ctx should fail")
 	}
 }
 

@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"unnamed-game/internal/server"
+	"unnamed-game/internal/testutil/pgtest"
 
 	"go.uber.org/goleak"
 )
@@ -210,16 +210,10 @@ func TestShutdownFinalizesActiveGames(t *testing.T) {
 
 	// Create a game through the real HTTP API.
 	base := "http://127.0.0.1:" + port
-	resp, err := http.Post(base+"/api/users", "application/json", strings.NewReader(`{"player_id":"alice"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
+	_, token := pgtest.Login(t, d, "alice")
 	req, _ := http.NewRequest("POST", base+"/api/games", nil)
-	for _, c := range resp.Cookies() {
-		req.AddCookie(c)
-	}
-	resp, err = http.DefaultClient.Do(req)
+	req.AddCookie(&http.Cookie{Name: "player_session", Value: token})
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("create game: %v %v", err, resp)
 	}

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"unnamed-game/internal/db"
@@ -29,7 +28,7 @@ func (server *Server) handleDBEvent(channel, payload string) {
 		slog.Warn("unhandled db event channel", "channel", channel)
 	}
 }
-func (server *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
+func (server *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -37,18 +36,7 @@ func (server *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 
-	userIDStr, playerID, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		http.Error(w, "Invalid user ID format in session", http.StatusUnauthorized)
-		return
-	}
-
+	userID, playerID := player.UserID, player.PlayerID
 	targetGameID := uuid.NewV7()
 	// Not started yet: if anything below fails the game is just dropped,
 	// with no goroutines left running.
@@ -88,7 +76,7 @@ func (server *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
+func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -96,18 +84,7 @@ func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 
-	userIDStr, playerID, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		http.Error(w, "Invalid user ID format in session", http.StatusUnauthorized)
-		return
-	}
-
+	userID, playerID := player.UserID, player.PlayerID
 	parsedID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, "Invalid game ID format", http.StatusBadRequest)
@@ -160,18 +137,8 @@ func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
-	userID, playerID, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	parsedUserID, err := uuid.Parse(userID)
-	if err != nil {
-		http.Error(w, "Invalid user ID format in session", http.StatusUnauthorized)
-		return
-	}
+func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
+	parsedUserID, userID, playerID := player.UserID, player.UserID.String(), player.PlayerID
 	server.mu.Lock()
 	server.playerUsers[playerID] = parsedUserID
 	server.mu.Unlock()
@@ -228,13 +195,12 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	server.readPlayerInputs(g, playerID, conn)
 }
 
-func (server *Server) HandleLobbyChatWS(w http.ResponseWriter, r *http.Request) {
-	userID, playerID, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
+func (server *Server) HandleLobbyChatWS(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
+	userID, playerID := player.UserID.String(), player.PlayerID
+	// The session may be older than this server process.
+	server.mu.Lock()
+	server.playerUsers[playerID] = player.UserID
+	server.mu.Unlock()
 	conn, err := server.Upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		requestLogger(r.Context()).Info("lobby chat websocket upgrade failed", "player_id", playerID, "error", err)
@@ -289,56 +255,10 @@ func (server *Server) HandleLobbyChatWS(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-func (server *Server) HandleCreateUser(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
+func (server *Server) HandleGetSelf(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
 	w.Header().Set("Content-Type", "application/json")
 
-	var req CreateUserRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == "" {
-		http.Error(w, "Invalid request payload or missing player_id", http.StatusBadRequest)
-		return
-	}
-
-	user, err := server.db.UpsertUser(r.Context(), req.PlayerID)
-	if err != nil {
-		requestLogger(r.Context()).Error("failed to upsert user", "player_id", req.PlayerID, "error", err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	cookieValue := fmt.Sprintf("%s:%s", user.UserID, user.PlayerID)
-	server.mu.Lock()
-	server.playerUsers[req.PlayerID] = user.UserID
-	server.mu.Unlock()
-	requestLogger(r.Context()).Debug("user upserted", "player_id", req.PlayerID, "user_id", user.UserID)
-	http.SetCookie(w, &http.Cookie{
-		Name:     "player_session",
-		Value:    cookieValue, // "user-uuid:player-id"
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   86400,
-	})
-
-	json.NewEncoder(w).Encode(map[string]string{
-		"status":   "ok",
-		"redirect": "/lobby.html",
-	})
-}
-
-func (server *Server) HandleGetSelf(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-
-	userID, playerID, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
+	userID, playerID := player.UserID.String(), player.PlayerID
 	userSummary, err := server.db.FetchUserSummary(r.Context(), userID)
 	if err != nil {
 		requestLogger(r.Context()).Error("failed to fetch user summary", "user_id", userID, "error", err)
@@ -354,21 +274,10 @@ func (server *Server) HandleGetSelf(w http.ResponseWriter, r *http.Request) {
 	requestLogger(r.Context()).Debug("fetched user summary", "player_id", playerID, "user_id", userSummary.UserID)
 }
 
-func (server *Server) HandleGetSelfAchievements(w http.ResponseWriter, r *http.Request) {
+func (server *Server) HandleGetSelfAchievements(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
 	w.Header().Set("Content-Type", "application/json")
 
-	userIDStr, _, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		http.Error(w, "Invalid user ID format", http.StatusBadRequest)
-		return
-	}
-
+	userID := player.UserID
 	achievements, err := server.db.FetchPlayerProgress(r.Context(), userID)
 	if err != nil {
 		requestLogger(r.Context()).Error("failed to fetch achievements", "user_id", userID, "error", err)
@@ -391,21 +300,10 @@ type SelfLeaderboardReponse struct {
 	CurrentUser db.UserLeaderboardView `json:"CurrentUser"`
 }
 
-func (server *Server) HandleGetSelfLeaderboard(w http.ResponseWriter, r *http.Request) {
+func (server *Server) HandleGetSelfLeaderboard(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
 	w.Header().Set("Content-Type", "application/json")
 
-	userIDStr, _, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		http.Error(w, "Invalid user ID format", http.StatusBadRequest)
-		return
-	}
-
+	userID := player.UserID
 	// Fetch 10 + 1 rows aligned to user's page
 	usersOnLeaderboard, err := server.db.FetchUserLeaderboard(r.Context(), userID, LeaderBoardPageSize)
 	if err != nil {
@@ -518,47 +416,9 @@ func getPrevNext[T any](paginatedList []T, page int, maxSize int) (bool, bool) {
 	}
 	return hasNext, hasPrev
 }
-func ExtractSessionIDs(r *http.Request) (userID, playerID string, err error) {
-	userID, playerID, err = parseSessionCookie(r)
-	if err != nil {
-		reason := "malformed"
-		if errors.Is(err, http.ErrNoCookie) {
-			reason = "missing"
-		}
-		requestLogger(r.Context()).Debug("session cookie rejected", "reason", reason)
-	}
-	return userID, playerID, err
-}
-
-// parseSessionCookie reads the session cookie without logging, so the request
-// logger can use it too.
-func parseSessionCookie(r *http.Request) (userID, playerID string, err error) {
-	cookie, err := r.Cookie("player_session")
-	if err != nil {
-		return "", "", err
-	}
-
-	parts := strings.Split(cookie.Value, ":")
-	if len(parts) != 2 {
-		return "", "", errors.New("invalid session cookie format")
-	}
-
-	return parts[0], parts[1], nil
-}
-func (server *Server) HandleGetSelfConfig(w http.ResponseWriter, r *http.Request) {
+func (server *Server) HandleGetSelfConfig(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
 	w.Header().Set("Content-Type", "application/json")
-	userIDStr, playerID, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		http.Error(w, "Invalid user ID format in session", http.StatusUnauthorized)
-		return
-	}
-
+	userID, playerID := player.UserID, player.PlayerID
 	requestLogger(r.Context()).Debug("fetching user configuration", "user_id", userID, "player_id", playerID)
 
 	userConfig, err := server.db.FetchUserConfiguration(r.Context(), userID)
@@ -578,26 +438,17 @@ var reservedKeybindKeys = map[string]struct{}{
 	"\r": {},
 }
 
-func (server *Server) HandleUpdateSelfConfig(w http.ResponseWriter, r *http.Request) {
+func (server *Server) HandleUpdateSelfConfig(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
 	if r.Method != http.MethodPut {
 		http.Error(w, "Not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	userIDStr, playerID, err := ExtractSessionIDs(r)
-	if err != nil {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		http.Error(w, "Invalid user ID format in session", http.StatusUnauthorized)
-		return
-	}
+	userID, playerID := player.UserID, player.PlayerID
 	var userConfig db.UserConfiguration
 
-	err = json.NewDecoder(r.Body).Decode(&userConfig)
+	err := json.NewDecoder(r.Body).Decode(&userConfig)
 	if err != nil {
 		http.Error(w, "Sent config is wrong format", http.StatusBadRequest)
 		return

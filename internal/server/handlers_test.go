@@ -24,31 +24,6 @@ import (
 // Pure helpers (no DB)
 // ---------------------------------------------------------------------------
 
-func TestExtractSessionIDs(t *testing.T) {
-	cases := []struct {
-		name, cookie string
-		wantErr      bool
-		user, player string
-	}{
-		{"missing", "", true, "", ""},
-		{"no separator", "abc", true, "", ""},
-		{"too many parts", "a:b:c", true, "", ""},
-		{"ok", "11111111-1111-1111-1111-111111111111:alice", false, "11111111-1111-1111-1111-111111111111", "alice"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			r := httptest.NewRequest("GET", "/", nil)
-			if c.cookie != "" {
-				r.AddCookie(&http.Cookie{Name: "player_session", Value: c.cookie})
-			}
-			u, p, err := ExtractSessionIDs(r)
-			if (err != nil) != c.wantErr || u != c.user || p != c.player {
-				t.Fatalf("got (%q,%q,%v)", u, p, err)
-			}
-		})
-	}
-}
-
 func TestGetPrevNext(t *testing.T) {
 	next, prev := getPrevNext(make([]int, 11), 1, 10)
 	if !next || prev {
@@ -127,63 +102,21 @@ func TestEndpointsRequireSession(t *testing.T) {
 			t.Errorf("%s %s without cookie: %d want 401", r.method, r.path, resp.StatusCode)
 		}
 	}
-	// Malformed user id in the cookie.
-	for _, r := range routes[1:] {
-		req, _ := http.NewRequest(r.method, env.ts.URL+r.path, strings.NewReader("{}"))
-		req.AddCookie(&http.Cookie{Name: "player_session", Value: "not-a-uuid:alice"})
-		resp, err := anon.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("%s %s with bad uuid: %d want 401/400", r.method, r.path, resp.StatusCode)
+	// The cookie from before Cognito, which anyone could write by hand.
+	alice := env.newClient("alice")
+	forged := env.newBrowser(alice.userID.String() + ":alice")
+	for _, r := range routes {
+		if resp := forged.do(r.method, r.path, "{}"); resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s %s with a forged cookie: %d want 401", r.method, r.path, resp.StatusCode)
 		}
 	}
 }
 
-func TestCreateUser(t *testing.T) {
-	env := newTestEnv(t)
-	for _, body := range []string{"", "not json", `{"player_id":""}`} {
-		resp, err := http.Post(env.ts.URL+"/api/users", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("body %q: %d want 400", body, resp.StatusCode)
-		}
-	}
-
-	c := env.newClient("alice")
-	if c.userID == (uuid.UUID{}) {
-		t.Fatal("no session cookie set")
-	}
-	resp := c.do("GET", "/api/users/me", "")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET me: %d", resp.StatusCode)
-	}
-	me := decode[db.UserProfileSummary](t, resp)
+func TestGetSelf(t *testing.T) {
+	c := newTestEnv(t).newClient("alice")
+	me := decode[db.UserProfileSummary](t, c.do("GET", "/api/users/me", ""))
 	if me.PlayerID != "alice" || me.UserID != c.userID {
 		t.Fatalf("me=%+v", me)
-	}
-
-	// Logging in again with the same name returns the same user.
-	again := env.newClient("alice")
-	if again.userID != c.userID {
-		t.Errorf("second login got a different user id")
-	}
-}
-
-func TestCreateUserNameTooLong(t *testing.T) {
-	env := newTestEnv(t)
-	resp, err := http.Post(env.ts.URL+"/api/users", "application/json", strings.NewReader(`{"player_id":"`+strings.Repeat("x", 30)+`"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode == http.StatusOK {
-		t.Fatalf("30-char name accepted")
 	}
 }
 
@@ -226,16 +159,12 @@ func TestConfigEndpoints(t *testing.T) {
 // the config echoed back, so the client believes it was saved.
 func TestUpdateConfigReportsDBFailure(t *testing.T) {
 	env := newTestEnv(t)
-	req, _ := http.NewRequest("PUT", env.ts.URL+"/api/users/me/config", strings.NewReader(`{"keybinds":{"move_up":"i"}}`))
-	// Valid session format, but the user does not exist: the FK insert fails.
-	req.AddCookie(&http.Cookie{Name: "player_session", Value: uuid.New().String() + ":ghost"})
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode == http.StatusOK {
-		t.Fatalf("got 200 although the config was not saved")
+	// Called directly with a user who does not exist, so the FK insert fails.
+	req := httptest.NewRequest("PUT", "/api/users/me/config", strings.NewReader(`{"keybinds":{"move_up":"i"}}`))
+	rec := httptest.NewRecorder()
+	env.srv.HandleUpdateSelfConfig(rec, req, &db.SessionUser{UserID: uuid.New(), PlayerID: "ghost"})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d although the config was not saved, want 500", rec.Code)
 	}
 }
 
@@ -404,18 +333,13 @@ func TestRejectedConnectSendsCloseReason(t *testing.T) {
 func TestCreateGameDBFailureDoesNotLeakGoroutines(t *testing.T) {
 	env := newTestEnv(t)
 	c := env.newClient("alice")
-	var cookie *http.Cookie
-	for _, ck := range c.http.Jar.Cookies(mustURL(env.ts.URL)) {
-		cookie = ck
-	}
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // the DB insert fails with context canceled
 	req := httptest.NewRequest("POST", "/api/games", nil).WithContext(ctx)
-	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
-	env.srv.HandleCreateGame(rec, req)
+	env.srv.HandleCreateGame(rec, req, &db.SessionUser{UserID: c.userID, PlayerID: c.playerID})
 	if rec.Code != http.StatusInternalServerError {
 		body, _ := io.ReadAll(rec.Body)
 		t.Fatalf("status %d (%s), want 500", rec.Code, body)

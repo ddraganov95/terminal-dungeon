@@ -15,6 +15,8 @@ type UserLeaderboardView struct {
 	Rank         int       `db:"rank"`
 }
 
+// FetchUserLeaderboard returns the page the user is on, or the first page for a
+// guest. Guests are not ranked.
 func (db *Database) FetchUserLeaderboard(ctx context.Context, userID uuid.UUID, pageSize int) ([]UserLeaderboardView, error) {
 	const query = `
 WITH ranked_users AS (
@@ -25,6 +27,7 @@ WITH ranked_users AS (
         us.highest_score_achieved_at,
         ROW_NUMBER() OVER (ORDER BY us.highest_score DESC, us.highest_score_achieved_at ASC)::INT AS rank
     FROM user_stats us join users u on u.user_id = us.user_id
+    WHERE NOT u.is_guest
 ),
 target_user AS (
     SELECT rank FROM ranked_users WHERE user_id = $1
@@ -35,7 +38,7 @@ SELECT
     r.highest_score,
     r.rank
 FROM ranked_users r
-WHERE r.rank >= (((SELECT rank FROM target_user) - 1) / $2) * $2 + 1
+WHERE r.rank >= ((COALESCE((SELECT rank FROM target_user), 1) - 1) / $2) * $2 + 1
 ORDER BY r.rank ASC
 LIMIT $2 + 1;
 `
@@ -60,6 +63,7 @@ SELECT
         us.highest_score, 
         ROW_NUMBER() OVER (ORDER BY us.highest_score DESC, us.highest_score_achieved_at ASC)::INT AS rank
  FROM user_stats us join users u on u.user_id = us.user_id
+ WHERE NOT u.is_guest
 ORDER BY rank ASC
 LIMIT $1 OFFSET $2
 ;

@@ -98,15 +98,20 @@ Done one part at a time, each with its own plan and PR. Don't start an item unas
 
 - Review the staticcheck, gosec and govulncheck findings, then make the CI `analysis` job blocking (it only reports for now).
 - Fix joining a game on another server: `HandleWebSocket` ignores the `game_id` it is sent, so a redirected player has no session there and lands back in the lobby.
-- Authentication with Cognito: login, redirects, session expiry. Replaces the unsigned cookie.
+- Drop the default of `users.user_id` in a migration, once the Cognito login is live. The version before it still relies on the default.
 - Left over from PR #8: blocking DB work and `g.GameChat <-` sends in the game event listener; lobby chat over 70 characters is dropped silently; a player can have sessions on two servers at once.
 - Performance tests for the batch writes after a player disconnects and after a game ends.
 - Claude-written messages for global achievement announcements, using the Claude SDK.
-- More than one server on AWS (load balancer, auto scaling). Decide first how players reach the server that runs their game.
+- `HandleWebSocket` reads the shared game maps without `server.mu` (`FindGameByPlayerId`). Go can stop the whole process for that.
+- Chat messages can carry terminal control codes to other players' screens.
+- The lobby redirects to `/offline.html` when the server is down, but that page doesn't exist.
+- Login follow-ups: limit how many guests or logins one address can create; turn a guest into a full account; delete my account; change my name; send login emails through Amazon SES if Cognito's daily cap is reached.
+- More than one server on AWS (load balancer, auto scaling). Servers pass game connections to each other instead of redirecting players, and a player has one active game across all servers (the newest wins).
 
 ## Gotchas
 
 - The server doesn't change the schema and refuses to start while migrations are pending. A deploy runs `server migrate` while the old version is still serving, so a migration must also work with the version before it.
 - The achievement catalog is loaded once at startup. New or changed achievement rows need a restart.
 - `faultinject` adds a chat command that panics the game loop. Never add that tag to a normal build.
-- Authentication is name-only and the session cookie is unsigned. Don't build on it as if it were secure.
+- `users.user_id` is the Cognito user ID. Recreating the user pool would orphan every player. Never store or log emails; Cognito keeps them.
+- Routes for players are wrapped in `requirePlayer`, which passes the checked session user to the handler. Nothing else from the request says who the player is.

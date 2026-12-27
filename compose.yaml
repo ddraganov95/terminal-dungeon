@@ -1,5 +1,5 @@
-# Local use only. DB_PASSWORD is read from .env when set there; the other .env
-# values are not used.
+# Local use only. DB_PASSWORD and COGNITO_* are read from .env when set there;
+# the other .env values are not used.
 #
 #   docker compose up --build                    one server, localhost:8080
 #   docker compose --profile multi up --build    two servers, 8080 and 8081
@@ -23,6 +23,10 @@ x-server-env: &server-env
   # HOST and PORT form the address sent to browsers in game redirects, so the
   # published port must equal PORT.
   HOST: localhost
+  # From .env. Without them only guests can play.
+  COGNITO_DOMAIN: ${COGNITO_DOMAIN:-}
+  COGNITO_ISSUER: ${COGNITO_ISSUER:-}
+  COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
 
 services:
   db:

@@ -31,11 +31,11 @@ func ctxT(t *testing.T) context.Context {
 
 func mustUser(t *testing.T, d *db.Database, playerID string) uuid.UUID {
 	t.Helper()
-	ref, err := d.UpsertUser(ctxT(t), playerID)
-	if err != nil {
-		t.Fatalf("UpsertUser(%s): %v", playerID, err)
+	id := uuid.New()
+	if err := d.CreateUser(ctxT(t), id, playerID); err != nil {
+		t.Fatalf("CreateUser(%s): %v", playerID, err)
 	}
-	return ref.UserID
+	return id
 }
 
 // achievementID returns the id of a seeded achievement by code.
