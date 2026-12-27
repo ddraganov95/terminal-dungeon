@@ -476,12 +476,6 @@ func (e *AchievementEngine) ExportPlayerProgress(playerID string) []AchProgressD
 	return dtoList
 }
 
-func (e *AchievementEngine) RemovePlayerSession(playerID string) {
-	e.Lock()
-	defer e.Unlock()
-	delete(e.playerSessions, playerID)
-}
-
 func (e *AchievementEngine) GetAllDefinitions() []*AchievementDef {
 	e.RLock()
 	defer e.RUnlock()

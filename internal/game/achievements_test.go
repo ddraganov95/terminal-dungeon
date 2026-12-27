@@ -234,20 +234,6 @@ func TestPublishWithoutListenersIsDropped(t *testing.T) {
 	}
 }
 
-func TestRemovedSessionIgnoresEvents(t *testing.T) {
-	e, sc := newTestEngine(t)
-	e.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))
-	e.RemovePlayerSession("alice")
-	kill(e, "goblin", "alice")
-	kill(e, "goblin", "alice")
-	if got := unlocks(sc); len(got) != 0 {
-		t.Fatalf("removed session still progressed: %v", got)
-	}
-	if e.ExportPlayerProgress("alice") != nil {
-		t.Errorf("export for removed session should be nil")
-	}
-}
-
 func TestUnlockPayloadCarriesGlobalFlag(t *testing.T) {
 	e, sc := newTestEngine(t)
 	e.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))
@@ -306,7 +292,7 @@ func TestAchievementEngineConcurrentUse(t *testing.T) {
 			defer wg.Done()
 			pid := fmt.Sprintf("p%d", w%3)
 			for i := 0; i < 200; i++ {
-				switch i % 6 {
+				switch i % 5 {
 				case 0:
 					e.LoadPlayerAchievements(pid, freshStates(cat))
 				case 1, 2:
@@ -315,8 +301,6 @@ func TestAchievementEngineConcurrentUse(t *testing.T) {
 					e.ExportPlayerProgress(pid)
 				case 4:
 					e.BuildClientAchievementPayload(pid)
-				case 5:
-					e.RemovePlayerSession(pid)
 				}
 			}
 		}(w)
