@@ -64,7 +64,8 @@ func rewindMigrations(t *testing.T, d *db.Database) {
 	if _, err := d.Pool().Exec(ctxT(t), `
 		DROP TABLE goose_db_version, sessions;
 		DROP INDEX users_player_id_lower;
-		ALTER TABLE users DROP COLUMN is_guest;`); err != nil {
+		ALTER TABLE users DROP COLUMN is_guest;
+		ALTER TABLE users ALTER COLUMN user_id SET DEFAULT gen_random_uuid();`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -89,6 +90,14 @@ func TestUsersTableHasOnlyIdentityColumns(t *testing.T) {
 	want := []string{"user_id", "player_id", "last_login", "created_at", "is_guest"}
 	if strings.Join(cols, ",") != strings.Join(want, ",") {
 		t.Fatalf("users columns = %v, want %v", cols, want)
+	}
+}
+
+// The ID comes from Cognito. A made-up one would be a player nobody can log in to.
+func TestUserIDIsRequired(t *testing.T) {
+	d := pgtest.Open(t)
+	if _, err := d.Pool().Exec(ctxT(t), "INSERT INTO users(player_id) VALUES ('alice')"); err == nil {
+		t.Fatal("created a user without a user_id")
 	}
 }
 

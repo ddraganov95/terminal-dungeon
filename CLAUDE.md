@@ -98,7 +98,6 @@ Done one part at a time, each with its own plan and PR. Don't start an item unas
 
 - Review the staticcheck, gosec and govulncheck findings, then make the CI `analysis` job blocking (it only reports for now).
 - Fix joining a game on another server: `HandleWebSocket` ignores the `game_id` it is sent, so a redirected player has no session there and lands back in the lobby.
-- Drop the default of `users.user_id` in a migration, once the Cognito login is live. The version before it still relies on the default.
 - Left over from PR #8: blocking DB work and `g.GameChat <-` sends in the game event listener; lobby chat over 70 characters is dropped silently; a player can have sessions on two servers at once.
 - Performance tests for the batch writes after a player disconnects and after a game ends.
 - Claude-written messages for global achievement announcements, using the Claude SDK.
