@@ -268,6 +268,15 @@ func TestSessionCookieFlags(t *testing.T) {
 // that has never seen them. Their messages used to be dropped.
 func TestLobbyChatAfterRestart(t *testing.T) {
 	env := newTestEnv(t)
+	// The server starts listening for chat in the background.
+	if !waitUntil(defaultWait, func() bool {
+		env.db.Pool().Exec(t.Context(), "SELECT pg_notify('global_chat', 'ready?')")
+		env.srv.lobbyMu.Lock()
+		defer env.srv.lobbyMu.Unlock()
+		return len(env.srv.chatHistory) > 0
+	}) {
+		t.Fatal("server is not listening for chat")
+	}
 	chat := env.newClient("alice").mustDial("/ws/global-chat")
 	chat.send(t, "hello")
 	chat.waitFor(t, 3*time.Second, "own chat message", func(s string) bool { return s == "[alice]: hello" })
