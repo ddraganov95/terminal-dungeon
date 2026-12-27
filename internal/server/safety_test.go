@@ -91,7 +91,7 @@ func TestUnlockMessageDoesNotBlockOnFullGameChat(t *testing.T) {
 		defer close(done)
 		env.srv.handleServerEvent(g, game.ServerEvent{
 			Type: game.EventTypeAchievementUnlocked, PlayerID: "bob",
-			Value:  g.AchievementEngine.GetAllDefinitions()[0].ID.String(),
+			Value:  g.AchievementEngine.BuildClientAchievementPayload("bob")[0].AchievementID.String(),
 			Object: game.AchievementUnlockedPayload{Message: "unlocked"},
 		})
 	}()

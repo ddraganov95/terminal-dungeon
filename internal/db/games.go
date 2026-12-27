@@ -3,19 +3,11 @@ package db
 import (
 	"context"
 	"fmt"
-	"time"
 	"unnamed-game/internal/game"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
 )
-
-type Game struct {
-	GameID     uuid.UUID `db:"game_id"`
-	CreatedAt  time.Time `db:"created_at"`
-	ServerHost string    `db:"server_host"`
-	Status     string    `db:"status"`
-}
 
 func (db *Database) InsertNewGame(ctx context.Context, gameID uuid.UUID, serverHost string) error {
 	const query = `
@@ -25,10 +17,7 @@ ON CONFLICT DO NOTHING;
 `
 
 	_, err := db.pool.Exec(ctx, query, gameID, serverHost, "active")
-	if err != nil {
-		return err
-	}
-	return nil
+	return err
 }
 func (db *Database) FetchGameHostByGameId(ctx context.Context, gameID uuid.UUID) (string, error) {
 	const query = `
@@ -39,10 +28,7 @@ WHERE game_id = $1
 
 	var serverHost string
 	err := db.pool.QueryRow(ctx, query, gameID).Scan(&serverHost)
-	if err != nil {
-		return "", err
-	}
-	return serverHost, nil
+	return serverHost, err
 }
 func (db *Database) SaveGameEventsCopy(ctx context.Context, gameID uuid.UUID, events []game.Event) error {
 	//Purpose is to keep db.pool unexported
@@ -58,7 +44,7 @@ func (db *Database) copyEvents(ctx context.Context, exec copyExecutor, gameID uu
 		rows[i] = []any{
 			gameID,
 			e.CreatedAt,
-			e.Type.String(),
+			"undefined", // events have no types yet
 			e.Text,
 		}
 	}

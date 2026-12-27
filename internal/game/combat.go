@@ -2,12 +2,17 @@ package game
 
 import (
 	"fmt"
+	"slices"
 	"sync/atomic"
 )
 
 type Direction struct {
 	X, Y int
 }
+
+// directions are the eight neighbours of a tile, clockwise from north.
+var directions = []Direction{{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}
+
 type Attack struct {
 	Execute func(game *Game, attacker Attacker)
 	Damage  Damage
@@ -36,7 +41,6 @@ type Projectile struct {
 	Speed
 	Attack   Attack
 	Attacker Attacker
-	SenderID string
 	Kind     int
 }
 
@@ -59,193 +63,123 @@ func InitAttacks() {
 		AttackBasic: {
 			Name:          "Basic",
 			Range:         BasicAttackBaseRange,
-			Execute:       NewMeleeExecutor(),
+			Execute:       meleeAttack,
 			RequiredLevel: 1,
 			Damage:        Damage{Value: BasicAttackBaseDamage, Type: BasicDamage},
 		},
 		AttackArrow: {
 			Name:          "Arrow",
 			Range:         ArrowAttackBaseRange,
-			Execute:       NewRangedExecutor(AttackArrow, ProjectileArrow),
+			Execute:       rangedAttack(ProjectileArrow),
 			RequiredLevel: 3,
 			Damage:        Damage{Value: ArrowAttackBaseDamage, Type: ArrowDamage},
 		},
 		AttackSpell: {
 			Name:          "Spell",
 			Range:         SpellAttackBaseRange,
-			Execute:       NewRangedExecutor(AttackArrow, ProjectileSpell),
+			Execute:       rangedAttack(ProjectileSpell),
 			RequiredLevel: 15,
 			Damage:        Damage{Value: SpellAttackBaseDamage, Type: SpellDamage},
 		},
 		AttackOrb: {
 			Name:          "Orb",
 			Range:         SpellAttackBaseRange,
-			Execute:       NewOrbExecutor(AttackOrb, ProjectileOrb),
+			Execute:       orbAttack,
 			RequiredLevel: 35,
 			Damage:        Damage{Value: SpellAttackBaseDamage, Type: SpellDamage},
 		},
 	}
 }
-func NewMeleeExecutor() func(game *Game, attacker Attacker) {
-	return func(game *Game, attacker Attacker) {
-		attack := GlobalAttacks[AttackBasic]
-		attack.Direction = attacker.GetDirection()
-		attack.Damage = CreateDamage(attacker, attack.Damage.Type, attack.Damage.Value)
-		attackPosition := Position{
-			X: attacker.GetPosition().X + attacker.GetDirection().X,
-			Y: attacker.GetPosition().Y + attacker.GetDirection().Y,
-		}
-		if entity, exists := game.Level.GetAttackableAt(attackPosition); exists {
-			game.DealDamage(attacker, attack, entity)
-		}
+
+// aim points a base attack in a direction, with the attacker's damage.
+func aim(attacker Attacker, base Attack, dir Direction) Attack {
+	base.Direction = dir
+	base.Damage = CreateDamage(attacker, base.Damage.Type, base.Damage.Value)
+	return base
+}
+
+func meleeAttack(game *Game, attacker Attacker) {
+	dir := attacker.GetDirection()
+	if target, exists := game.Level.GetAttackableAt(attacker.GetPosition().Step(dir)); exists {
+		game.DealDamage(attacker, aim(attacker, GlobalAttacks[AttackBasic], dir), target)
 	}
 }
-func NewRangedExecutor(attackIndex int, style int) func(game *Game, attacker Attacker) {
+
+func rangedAttack(style int) func(game *Game, attacker Attacker) {
 	return func(game *Game, attacker Attacker) {
-		attack := GlobalAttacks[attackIndex]
-		attack.Direction = attacker.GetDirection()
-		attack.Damage = CreateDamage(attacker, attack.Damage.Type, attack.Damage.Value)
-		proj := CreateProjectile(attacker, attack, style)
+		attack := aim(attacker, GlobalAttacks[AttackArrow], attacker.GetDirection())
+		game.Level.AddProjectile(CreateProjectile(attacker, attack, style))
+	}
+}
+
+// orbAttack fires an orb that shoots arrows sideways while it flies, and in
+// every direction when it ends.
+func orbAttack(game *Game, attacker Attacker) {
+	forward := attacker.GetDirection()
+	orb := CreateProjectile(attacker, aim(attacker, GlobalAttacks[AttackOrb], forward), ProjectileOrb)
+	shoot := func(dir Direction) {
+		arrow := GlobalAttacks[AttackArrow]
+		arrow.Damage = orb.Attack.Damage
+		proj := CreateProjectile(attacker, aim(attacker, arrow, dir), ProjectileArrow)
+		proj.SetPosition(orb.GetPosition())
 		game.Level.AddProjectile(proj)
 	}
-}
-func NewOrbExecutor(attackIndex int, style int) func(game *Game, attacker Attacker) {
-	return func(game *Game, attacker Attacker) {
-		attack := GlobalAttacks[attackIndex]
-		attack.Direction = attacker.GetDirection()
-		forward := attacker.GetDirection()
-		backward := Direction{X: -forward.X, Y: -forward.Y} // Directly opposite direction
-		attack.Direction = forward
-		attack.Damage = CreateDamage(attacker, attack.Damage.Type, attack.Damage.Value)
-		proj := CreateProjectile(attacker, attack, style)
-		all8Directions := []Direction{
-			{X: 0, Y: -1},  // N
-			{X: 1, Y: -1},  // NE
-			{X: 1, Y: 0},   // E
-			{X: 1, Y: 1},   // SE
-			{X: 0, Y: 1},   // S
-			{X: -1, Y: 1},  // SW
-			{X: -1, Y: 0},  // W
-			{X: -1, Y: -1}, // NW
-		}
+	backward := Direction{X: -forward.X, Y: -forward.Y}
+	sideways := slices.DeleteFunc(slices.Clone(directions), func(d Direction) bool { return d == forward || d == backward })
 
-		// Filter out straight-ahead and straight-behind once during setup
-		validDirections := make([]Direction, 0, 6)
-		for _, d := range all8Directions {
-			if d == forward || d == backward {
-				continue
-			}
-			validDirections = append(validDirections, d)
+	ticks := 0
+	orb.OnUpdate = func() {
+		ticks++
+		if ticks%10 == 0 {
+			shoot(sideways[(ticks/10-1)%len(sideways)])
 		}
-
-		dirIndex := 0
-		ticks := 0
-		proj.OnUpdate = func() {
-			ticks++
-			if ticks%10 != 0 { // Fire only on every so frames
-				return
-			}
-			projAttack := GlobalAttacks[AttackArrow]
-			shootDir := validDirections[dirIndex]
-			dirIndex = (dirIndex + 1) % len(validDirections)
-			projAttack.Direction = shootDir
-			projAttack.Damage = CreateDamage(attacker, attack.Damage.Type, attack.Damage.Value)
-			subProj := CreateProjectile(attacker, projAttack, ProjectileArrow)
-			subProj.SetPosition(proj.GetPosition())
-			game.Level.AddProjectile(subProj)
-		}
-		proj.OnRemove = func() {
-
-			for _, direction := range all8Directions {
-				projAttack := GlobalAttacks[AttackArrow]
-				projAttack.Direction = direction
-				projAttack.Damage = CreateDamage(attacker, attack.Damage.Type, attack.Damage.Value)
-				subProj := CreateProjectile(attacker, projAttack, ProjectileArrow)
-				subProj.SetPosition(proj.GetPosition())
-				game.Level.AddProjectile(subProj)
-			}
-		}
-
-		game.Level.AddProjectile(proj)
 	}
-}
-func (projectile *Projectile) GetSenderID() string {
-	return projectile.SenderID
+	orb.OnRemove = func() {
+		for _, dir := range directions {
+			shoot(dir)
+		}
+	}
+	game.Level.AddProjectile(orb)
 }
 
 var projectileCounter uint64
 
 func CreateProjectile(attacker Attacker, attack Attack, kind int) *Projectile {
-	pos := attacker.GetPosition()
-	//dir := attacker.GetDirection()
-
 	// Generate a unique projectile ID using the attacker's ID and counter
 	idNum := atomic.AddUint64(&projectileCounter, 1)
 	projID := fmt.Sprintf("%s_proj_%d", attacker.GetID(), idNum)
 
 	return &Projectile{
-		Entity:               CreateEntity(projID, pos, attacker.GetTeam()),
-		Direction:            attack.Direction,
-		SenderID:             attacker.GetID(),
-		Attack:               attack,
-		Attacker:             attacker,
-		CurrentMovementSpeed: 0,
-		MaxMovementSpeed:     attacker.GetProjectileSpeed(),
-		Kind:                 kind,
+		Entity:           CreateEntity(projID, attacker.GetPosition(), attacker.GetTeam()),
+		Direction:        attack.Direction,
+		Attack:           attack,
+		Attacker:         attacker,
+		MaxMovementSpeed: attacker.GetProjectileSpeed(),
+		Kind:             kind,
 	}
 }
 func (p *Projectile) GetSymbol() rune {
 	switch p.Kind {
-	case ProjectileArrow:
-		switch {
-		case p.Direction.Y == 0 && p.Direction.X == -1:
-			return SymbolArrowLeft
-		case p.Direction.Y == 0 && p.Direction.X == 1:
-			return SymbolArrowRight
-		case p.Direction.Y == 1 && p.Direction.X == 0:
-			return SymbolArrovDown
-		case p.Direction.Y == -1 && p.Direction.X == 0:
-			return SymbolArrowUp
-		case p.Direction.Y == -1 && p.Direction.X == -1:
-			return SymbolArrowUpLeft
-		case p.Direction.Y == -1 && p.Direction.X == 1:
-			return SymbolArrowUpRight
-		case p.Direction.Y == 1 && p.Direction.X == -1:
-			return SymbolArrowDownLeft
-		case p.Direction.Y == 1 && p.Direction.X == 1:
-			return SymbolArrowDownRight
-		}
-		return SymbolArrowLeft
-
 	case ProjectileSpell:
-		switch {
-		case p.Direction.Y == 0 && p.Direction.X == -1:
-			return SymbolSpellLeft
-		case p.Direction.Y == 0 && p.Direction.X == 1:
-			return SymbolSpellRight
-		case p.Direction.Y == 1 && p.Direction.X == 0:
-			return SymbolSpellDown
-		case p.Direction.Y == -1 && p.Direction.X == 0:
-			return SymbolSpellUp
-		case p.Direction.Y == -1 && p.Direction.X == -1:
-			return SymbolSpellUpLeft
-		case p.Direction.Y == -1 && p.Direction.X == 1:
-			return SymbolSpellUpRight
-		case p.Direction.Y == 1 && p.Direction.X == -1:
-			return SymbolSpellDownLeft
-		case p.Direction.Y == 1 && p.Direction.X == 1:
-			return SymbolSpellDownRight
-		}
-		return SymbolSpellUp
+		return SymbolSpell
 	case ProjectileOrb:
 		return SymbolOrb
 	}
-	return ' '
+	switch p.Direction {
+	case Direction{0, -1}:
+		return SymbolArrowUp
+	case Direction{0, 1}:
+		return SymbolArrowDown
+	case Direction{1, 0}:
+		return SymbolArrowRight
+	case Direction{-1, -1}, Direction{1, 1}:
+		return SymbolArrowFalling
+	case Direction{1, -1}, Direction{-1, 1}:
+		return SymbolArrowRising
+	}
+	return SymbolArrowLeft
 }
 
-func (projectile *Projectile) ResetMovementSpeed() {
-	projectile.CurrentMovementSpeed = projectile.MaxMovementSpeed
-}
 func CreateDamage(attacker Attacker, ttype int, value int) Damage {
 	return Damage{
 		Type:     ttype,
@@ -254,7 +188,6 @@ func CreateDamage(attacker Attacker, ttype int, value int) Damage {
 	}
 }
 func (projectile *Projectile) Update(game *Game) {
-	//fmt.Printf("Projectile %s tried to move with %v speed\n", projectile.GetEntityID(), projectile.CurrentMovementSpeed)
 	if projectile.OnUpdate != nil {
 		projectile.OnUpdate()
 	}
@@ -262,45 +195,30 @@ func (projectile *Projectile) Update(game *Game) {
 		projectile.CurrentMovementSpeed--
 		return
 	}
-	//fmt.Printf("Projectile %s actually moved!\n", projectile.GetEntityID())
-	projectile.ResetMovementSpeed()
+	projectile.CurrentMovementSpeed = projectile.MaxMovementSpeed
 	projectile.Attack.Range--
-	//Check Range
 	if projectile.Attack.Range <= 0 {
 		game.Level.RemoveProjectile(projectile)
 		return
 	}
-	newPos := Position{
-		X: projectile.Position.X + projectile.Direction.X,
-		Y: projectile.Position.Y + projectile.Direction.Y,
-	}
+	newPos := projectile.Position.Step(projectile.Direction)
 	if projectile.Direction.X != 0 && projectile.Direction.Y != 0 {
 		projectile.Attack.Range--
 	}
-	// Check bounds
-	if newPos.X < 0 || newPos.X >= LevelSizeX ||
-		newPos.Y < 0 || newPos.Y >= LevelSizeY {
+	if !IsPositionInBounds(newPos) {
 		game.Level.RemoveProjectile(projectile)
 		return
 	}
 
-	// Check attackable entities
-	if attackable, exists := game.Level.GetAttackableAt(newPos); exists {
-		if ok := game.DealDamage(projectile.Attacker, projectile.Attack, attackable); ok {
+	if target, exists := game.Level.GetAttackableAt(newPos); exists {
+		if game.DealDamage(projectile.Attacker, projectile.Attack, target) {
 			game.Level.RemoveProjectile(projectile)
 			return
 		}
-		game.Level.MoveEntity(projectile, newPos)
-		return
-	}
-
-	// Check blockers
-	if _, blocked := game.Level.GetBlockerAt(newPos); blocked {
-		//log.Println("projectile blocked")
+	} else if game.Level.IsBlocked(newPos) {
 		game.Level.RemoveProjectile(projectile)
 		return
 	}
-
 	game.Level.MoveEntity(projectile, newPos)
 }
 func (game *Game) DealDamage(attacker Attacker, attack Attack, target Attackable) bool {
@@ -310,24 +228,5 @@ func (game *Game) DealDamage(attacker Attacker, attack Attack, target Attackable
 	target.TakeDamage(attack.Damage, game)
 	id := fmt.Sprintf("%s_effect", attack.Damage.EntityID)
 	game.Level.AddEffect(CreateHitEffect(id, target.GetPosition(), 3))
-	return true
-
-}
-func (attack Attack) String() string {
-	return attack.Name
-}
-func (game *Game) Attack(attacker *Enemy) bool {
-	if !attacker.GetAttackAvailable() {
-		return false
-	}
-	attack := attacker.GetEquippedAttack()
-	attackRange := attack.Range
-
-	_, playerExist := GetPlayerInRange(attackRange, attacker, game)
-	if !playerExist {
-		return false
-	}
-	attack.Execute(game, attacker)
-	attacker.ResetAttackSpeed()
 	return true
 }

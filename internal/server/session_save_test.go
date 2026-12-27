@@ -140,8 +140,8 @@ func TestSlowDatabaseDoesNotBlockGameEvents(t *testing.T) {
 	for name, trigger := range map[string]func(g *game.Game, bob *wsConn){
 		"player quits": func(_ *game.Game, bob *wsConn) { bob.conn.Close() },
 		"achievement unlock": func(g *game.Game, _ *wsConn) {
-			def := g.AchievementEngine.GetAllDefinitions()[0]
-			g.ServerEventChan <- game.ServerEvent{Type: game.EventTypeAchievementUnlocked, PlayerID: "bob", Value: def.ID.String()}
+			achievement := g.AchievementEngine.BuildClientAchievementPayload("bob")[0]
+			g.ServerEventChan <- game.ServerEvent{Type: game.EventTypeAchievementUnlocked, PlayerID: "bob", Value: achievement.AchievementID.String()}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

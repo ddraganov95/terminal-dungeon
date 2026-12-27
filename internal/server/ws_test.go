@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"unnamed-game/internal/db"
 	"unnamed-game/internal/game"
 
 	"github.com/gorilla/websocket"
@@ -56,7 +57,7 @@ func TestWebSocketStreamsFramesAndAppliesInput(t *testing.T) {
 		dy  int
 	}{{"d", 1, 0}, {"a", -1, 0}, {"s", 0, 1}, {"w", 0, -1}} {
 		g.Mu.Lock()
-		_, blocked := g.Level.GetBlockerAt(game.Position{X: start.X + k.dx, Y: start.Y + k.dy})
+		blocked := g.Level.IsBlocked(game.Position{X: start.X + k.dx, Y: start.Y + k.dy})
 		g.Mu.Unlock()
 		if blocked {
 			continue
@@ -158,7 +159,7 @@ func TestQuitSavesStatsAndEndsGame(t *testing.T) {
 
 	var status, reason string
 	env.db.Pool().QueryRow(context.Background(), "SELECT status, coalesce(termination_reason,'') FROM games WHERE game_id=$1", id).Scan(&status, &reason)
-	if status != "inactive" || reason != game.DestroyReasonPlayerQuit.String() {
+	if status != "inactive" || reason != string(game.DestroyReasonPlayerQuit) {
 		t.Errorf("game row status=%q reason=%q", status, reason)
 	}
 	var gameTime int64
@@ -268,9 +269,10 @@ func TestDestroyedGameRejectsJoinAndConnect(t *testing.T) {
 		t.Errorf("join destroyed game: status %d want 503", resp.StatusCode)
 	}
 
-	conn := &GameWSConnection{Ctx: context.Background(), UserID: bob.userID.String(), PlayerID: "bob"}
 	errc := make(chan error, 1)
-	go func() { errc <- env.srv.RegisterPlayer(g, "bob", conn) }()
+	go func() {
+		errc <- env.srv.RegisterPlayer(t.Context(), g, &db.SessionUser{UserID: bob.userID, PlayerID: "bob"}, &GameWSConnection{})
+	}()
 	select {
 	case err := <-errc:
 		if err == nil {

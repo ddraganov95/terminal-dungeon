@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"uuid"
@@ -53,23 +52,17 @@ FROM user_configuration
 WHERE user_id = $1
 `
 
-	var rawBytes []byte
-
-	err := db.pool.QueryRow(ctx, query, userID).Scan(&rawBytes)
-
+	var config UserConfiguration
+	err := db.pool.QueryRow(ctx, query, userID).Scan(&config)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DefaultUserConfiguration, nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return UserConfiguration{}, fmt.Errorf("failed to fetch user config: %w", err)
 	}
-
-	var config UserConfiguration
-	if err := json.Unmarshal(rawBytes, &config); err != nil {
-		return UserConfiguration{}, fmt.Errorf("failed to unmarshal config: %w", err)
-	}
-
 	return config, nil
 }
+
 func (db *Database) UpsertUserConfiguration(ctx context.Context, userID uuid.UUID, config UserConfiguration) error {
 	const query = `
 INSERT INTO user_configuration (user_id, config)
@@ -78,13 +71,7 @@ ON CONFLICT (user_id) DO UPDATE
 SET config = EXCLUDED.config;
 `
 
-	configBytes, err := json.Marshal(config)
-	if err != nil {
-		return fmt.Errorf("failed to marshal user config: %w", err)
-	}
-
-	_, err = db.pool.Exec(ctx, query, userID, configBytes)
-	if err != nil {
+	if _, err := db.pool.Exec(ctx, query, userID, config); err != nil {
 		return fmt.Errorf("failed to upsert user config: %w", err)
 	}
 	return nil

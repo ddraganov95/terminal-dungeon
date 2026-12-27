@@ -405,7 +405,7 @@ func TestTickRendersFrameForActivePlayers(t *testing.T) {
 	p := addPlayerAt(t, g, "alice", Position{X: 5, Y: 5})
 	addEnemyAt(g, "g", EnemyGoblin, Position{X: 40, Y: 40})
 
-	p.EnqueueKey('d')
+	p.KeyQueue = append(p.KeyQueue, 'd')
 	g.Tick()
 
 	if p.GetPosition() != (Position{X: 6, Y: 5}) {
@@ -512,21 +512,25 @@ func TestIdleTickResetsWhenPlayersActive(t *testing.T) {
 
 func TestLogsWindowAndExtract(t *testing.T) {
 	g := newTestGame(t)
+	g.ClearFrame()
 	for i := 0; i < MaxEventsLength+10; i++ {
 		g.CreateLog("log %03d", i)
 	}
 	// Row 0 of the panel shows the oldest log in the visible window.
-	first := string([]rune{g.GetEventRuneAt(0, 4), g.GetEventRuneAt(0, 5), g.GetEventRuneAt(0, 6)})
+	g.DrawLogsPanel()
+	first := string(g.Frame[0][4:7])
 	if first != "010" {
 		t.Errorf("first visible log = %q, want 010", first)
 	}
-	if r := g.GetEventRuneAt(0, MaxMessageLength+5); r != SymbolDefault {
+	if r := g.Frame[0][MaxMessageLength-1]; r != SymbolDefault {
 		t.Errorf("past message length should be blank")
 	}
 
 	long := strings.Repeat("x", MaxMessageLength*2)
 	g.CreateLog("%s", long)
-	if r := g.GetEventRuneAt(MaxEventsLength-1, MaxMessageLength); r != SymbolDefault {
+	g.ClearFrame()
+	g.DrawLogsPanel()
+	if r := g.Frame[MaxEventsLength-1][MaxMessageLength]; r != SymbolDefault {
 		t.Errorf("long log not truncated in the panel")
 	}
 

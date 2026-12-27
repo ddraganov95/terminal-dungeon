@@ -3,6 +3,7 @@ package game
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 
@@ -53,17 +54,12 @@ type AchReqTarget struct {
 	BitIndex      uint8
 }
 
-type AchReqGroupDef struct {
-	GroupID    int
-	TargetMask uint64
-}
-
 type AchievementDef struct {
 	ID                   uuid.UUID
 	Code                 string
 	Title                string
 	Description          string
-	Groups               map[int]AchReqGroupDef
+	Groups               map[int]uint64 // each group's requirements as a bit mask
 	MaxProgress          map[string]int64
 	IsGlobalAnnouncement bool
 }
@@ -87,7 +83,7 @@ func BuildAchievementCatalog(defs []AchCatalogDTO) (*AchievementCatalog, error) 
 			Title:                def.Title,
 			Description:          def.Description,
 			IsGlobalAnnouncement: def.IsGlobalAnnouncement,
-			Groups:               make(map[int]AchReqGroupDef),
+			Groups:               make(map[int]uint64),
 			MaxProgress:          make(map[string]int64),
 		}
 
@@ -101,22 +97,15 @@ func BuildAchievementCatalog(defs []AchCatalogDTO) (*AchievementCatalog, error) 
 				return nil, fmt.Errorf("achievement %s (%s) group %d exceeds 64 requirements", def.Code, def.ID, groupID)
 			}
 
-			reqKey := fmt.Sprintf("%d:%d", groupID, bitIndex)
-			achDef.MaxProgress[reqKey] = req.TargetValue
+			achDef.MaxProgress[fmt.Sprintf("%d:%d", groupID, bitIndex)] = req.TargetValue
 
-			target := AchReqTarget{
+			catalog.InvertedIndex[req.ReqType] = append(catalog.InvertedIndex[req.ReqType], AchReqTarget{
 				AchievementID: def.ID,
 				GroupID:       groupID,
 				BitIndex:      bitIndex,
 				TargetValue:   req.TargetValue,
-			}
-			catalog.InvertedIndex[req.ReqType] = append(catalog.InvertedIndex[req.ReqType], target)
-
-			group := achDef.Groups[groupID]
-			group.GroupID = groupID
-			group.TargetMask |= (1 << bitIndex)
-			achDef.Groups[groupID] = group
-
+			})
+			achDef.Groups[groupID] |= 1 << bitIndex
 			groupBitCounters[groupID]++
 		}
 
@@ -131,9 +120,8 @@ func BuildAchievementCatalog(defs []AchCatalogDTO) (*AchievementCatalog, error) 
 // --- Runtime Engine Structs ---
 
 type PlayerProgress struct {
-	sync.Mutex
-	ReqValues  map[string]int64
-	GroupMasks map[uuid.UUID]map[int]uint64
+	Counts     map[uuid.UUID]map[string]int64 // by achievement, then "group:bit"
+	GroupMasks map[uuid.UUID]map[int]uint64   // requirements met so far
 	Unlocked   map[uuid.UUID]bool
 }
 
@@ -144,10 +132,8 @@ type AchievementEvent struct {
 }
 
 type AchievementEngine struct {
-	sync.RWMutex
-	invertedIndex   map[string][]AchReqTarget
-	catalog         map[uuid.UUID]*AchievementDef
-	activeListeners map[string]*int64
+	sync.Mutex      // guards playerSessions and everything in it
+	catalog         *AchievementCatalog
 	playerSessions  map[string]*PlayerProgress
 	serverEventChan chan ServerEvent
 	gameDestroyChan <-chan struct{}
@@ -155,9 +141,7 @@ type AchievementEngine struct {
 
 func NewAchievementEngine(catalog *AchievementCatalog, destroyChan <-chan struct{}, serverEventChan chan ServerEvent) *AchievementEngine {
 	return &AchievementEngine{
-		catalog:         catalog.Defs,
-		invertedIndex:   catalog.InvertedIndex,
-		activeListeners: make(map[string]*int64),
+		catalog:         catalog,
 		playerSessions:  make(map[string]*PlayerProgress),
 		gameDestroyChan: destroyChan,
 		serverEventChan: serverEventChan,
@@ -165,205 +149,99 @@ func NewAchievementEngine(catalog *AchievementCatalog, destroyChan <-chan struct
 }
 
 func (e *AchievementEngine) LoadPlayerAchievements(playerID string, states []AchProgressDTO) {
-	e.Lock()
-	defer e.Unlock()
-
 	p := &PlayerProgress{
-		ReqValues:  make(map[string]int64),
+		Counts:     make(map[uuid.UUID]map[string]int64),
 		GroupMasks: make(map[uuid.UUID]map[int]uint64),
 		Unlocked:   make(map[uuid.UUID]bool),
 	}
-
 	for _, dto := range states {
-		achDef, exists := e.catalog[dto.AchievementID]
+		achDef, exists := e.catalog.Defs[dto.AchievementID]
 		if !exists {
 			continue
 		}
-
+		counts, masks := make(map[string]int64), make(map[int]uint64)
+		p.Counts[achDef.ID], p.GroupMasks[achDef.ID] = counts, masks
 		if dto.IsUnlocked {
-			p.Unlocked[dto.AchievementID] = true
+			p.Unlocked[achDef.ID] = true
 			continue
 		}
-
-		e.registerActiveListeners(achDef)
-
-		if dto.Progress != nil {
-			if p.GroupMasks[dto.AchievementID] == nil {
-				p.GroupMasks[dto.AchievementID] = make(map[int]uint64)
-			}
-
-			for key, count := range dto.Progress {
-				reqKey := fmt.Sprintf("%s:%s", dto.AchievementID.String(), key)
-				p.ReqValues[reqKey] = count
-
-				var groupID int
-				var bitIndex uint8
-				if _, err := fmt.Sscanf(key, "%d:%d", &groupID, &bitIndex); err == nil {
-					targetVal, ok := e.getTargetValue(dto.AchievementID, groupID, bitIndex)
-					if ok && count >= targetVal {
-						p.GroupMasks[dto.AchievementID][groupID] |= (1 << bitIndex)
-					}
-				}
+		for key, count := range dto.Progress {
+			counts[key] = count
+			var groupID, bitIndex int
+			fmt.Sscanf(key, "%d:%d", &groupID, &bitIndex)
+			if target, ok := achDef.MaxProgress[key]; ok && count >= target {
+				masks[groupID] |= 1 << bitIndex
 			}
 		}
 	}
-
+	e.Lock()
+	defer e.Unlock()
 	e.playerSessions[playerID] = p
 }
 
 // PublishEvent counts the event before it returns, so a save that follows
 // includes it.
 func (e *AchievementEngine) PublishEvent(event AchievementEvent) {
-	event.Key = strings.ToLower(event.Key)
-	e.RLock()
-	listenerPtr := e.activeListeners[event.Key]
-	var listenerCount int64
-	if listenerPtr != nil {
-		listenerCount = *listenerPtr
-	}
-	e.RUnlock()
-
-	if listenerCount == 0 {
-		slog.Debug("achievement event dropped, no listeners", "key", event.Key)
-		return
-	}
-
-	e.evaluateEvent(event)
-}
-
-func (e *AchievementEngine) evaluateEvent(event AchievementEvent) {
-	e.RLock()
-	targets, exists := e.invertedIndex[event.Key]
-	e.RUnlock()
-
-	if !exists || len(targets) == 0 {
-		slog.Debug("no achievement targets for key", "key", event.Key)
-		return
-	}
-
-	slog.Debug("evaluating achievement event", "key", event.Key, "targets", len(targets), "players", event.PlayerIDs)
-
-	for _, target := range targets {
-		e.RLock()
-		achDef, exists := e.catalog[target.AchievementID]
-		e.RUnlock()
-		if !exists {
-			slog.Error("achievement target not in catalog", "achievement_id", target.AchievementID)
-			continue
-		}
-
+	key := strings.ToLower(event.Key)
+	for _, target := range e.catalog.InvertedIndex[key] {
 		for _, playerID := range event.PlayerIDs {
-			e.RLock()
-			p, exists := e.playerSessions[playerID]
-			e.RUnlock()
-
-			if !exists {
-				slog.Error("achievement player session not found", "player_id", playerID)
-				continue
-			}
-
-			// Notify after the player lock is released: the send can block
-			// while the server listener is busy, and the listener itself
-			// needs that lock (ExportPlayerProgress on disconnect).
-			if e.checkAndApplyProgress(playerID, p, achDef, target, event.Key, event.Amount) {
-				e.onAchievementUnlocked(playerID, achDef)
+			// Notify after the lock is released: the send can block while the
+			// server listener is busy.
+			if e.applyProgress(playerID, target, key, event.Amount) {
+				e.onAchievementUnlocked(playerID, e.catalog.Defs[target.AchievementID])
 			}
 		}
 	}
 }
 
-// checkAndApplyProgress applies one event to the player's progress and
-// reports whether it just unlocked def. It must not notify the server
-// itself, because it runs with the player's progress lock held.
-func (e *AchievementEngine) checkAndApplyProgress(playerID string, p *PlayerProgress, def *AchievementDef, target AchReqTarget, eventKey string, amount int64) (unlocked bool) {
-	p.Lock()
-	defer p.Unlock()
-
+// applyProgress applies one event to the player's progress and reports whether
+// it just unlocked the achievement.
+func (e *AchievementEngine) applyProgress(playerID string, target AchReqTarget, eventKey string, amount int64) bool {
+	e.Lock()
+	defer e.Unlock()
+	p, exists := e.playerSessions[playerID]
+	if !exists {
+		slog.Error("achievement player session not found", "player_id", playerID)
+		return false
+	}
+	def := e.catalog.Defs[target.AchievementID]
 	if p.Unlocked[def.ID] {
 		return false
 	}
+	counts, masks := p.Counts[def.ID], p.GroupMasks[def.ID]
+	if counts == nil { // it was not in the database when the player joined
+		counts, masks = make(map[string]int64), make(map[int]uint64)
+		p.Counts[def.ID], p.GroupMasks[def.ID] = counts, masks
+	}
+	reqKey := fmt.Sprintf("%d:%d", target.GroupID, target.BitIndex)
 
-	reqKey := fmt.Sprintf("%s:%d:%d", target.AchievementID, target.GroupID, target.BitIndex)
-
+	met := true
+	isTime, isGame := strings.HasPrefix(eventKey, "time:"), strings.HasPrefix(eventKey, "game:")
 	switch {
-	case strings.HasPrefix(eventKey, "time:"):
-		p.ReqValues[reqKey] = amount
-		timeMet := amount <= target.TargetValue
-
-		if p.GroupMasks[def.ID] == nil {
-			p.GroupMasks[def.ID] = make(map[int]uint64)
-		}
-
-		if timeMet {
-			p.GroupMasks[def.ID][target.GroupID] |= (1 << target.BitIndex)
-		} else {
-			p.GroupMasks[def.ID][target.GroupID] &^= (1 << target.BitIndex)
-		}
-
-		groupDef := def.Groups[target.GroupID]
-		currentMask := p.GroupMasks[def.ID][target.GroupID]
-
-		if currentMask == groupDef.TargetMask {
-			p.Unlocked[def.ID] = true
-			unlocked = true
-		} else {
-			p.GroupMasks[def.ID][target.GroupID] = 0
-			groupPrefix := fmt.Sprintf("%s:%d:", def.ID.String(), target.GroupID)
-			for k := range p.ReqValues {
-				if strings.HasPrefix(k, groupPrefix) {
-					delete(p.ReqValues, k)
-				}
-			}
-			slog.Debug("achievement time requirement failed, group reset", "achievement", def.Code, "group", target.GroupID)
-		}
-
-	case strings.HasPrefix(eventKey, "game:"):
-		groupDef := def.Groups[target.GroupID]
-		if p.GroupMasks[def.ID] == nil {
-			p.GroupMasks[def.ID] = make(map[int]uint64)
-		}
-
-		p.GroupMasks[def.ID][target.GroupID] |= (1 << target.BitIndex)
-
-		currentMask := p.GroupMasks[def.ID][target.GroupID]
-
-		if currentMask == groupDef.TargetMask {
-			p.Unlocked[def.ID] = true
-			unlocked = true
-		} else {
-			p.GroupMasks[def.ID][target.GroupID] = 0
-			groupPrefix := fmt.Sprintf("%s:%d:", def.ID.String(), target.GroupID)
-			for k := range p.ReqValues {
-				if strings.HasPrefix(k, groupPrefix) {
-					delete(p.ReqValues, k)
-				}
-			}
-			slog.Debug("achievement game requirement failed, group reset", "achievement", def.Code, "group", target.GroupID)
-		}
-
+	case isTime:
+		counts[reqKey] = amount
+		met = amount <= target.TargetValue
+	case isGame: // being there is enough
 	default:
-		p.ReqValues[reqKey] += amount
-		newCount := p.ReqValues[reqKey]
-		conditionMet := newCount >= target.TargetValue
-
+		counts[reqKey] += amount
+		met = counts[reqKey] >= target.TargetValue
 		slog.Debug("achievement progress", "player_id", playerID, "achievement", def.Code,
-			"group", target.GroupID, "bit", target.BitIndex, "progress", newCount, "target", target.TargetValue)
-
-		if conditionMet {
-			if p.GroupMasks[def.ID] == nil {
-				p.GroupMasks[def.ID] = make(map[int]uint64)
-			}
-
-			p.GroupMasks[def.ID][target.GroupID] |= (1 << target.BitIndex)
-
-			groupDef := def.Groups[target.GroupID]
-			if p.GroupMasks[def.ID][target.GroupID] == groupDef.TargetMask {
-				p.Unlocked[def.ID] = true
-				unlocked = true
-			}
+			"group", target.GroupID, "bit", target.BitIndex, "progress", counts[reqKey], "target", target.TargetValue)
+	}
+	if met {
+		masks[target.GroupID] |= 1 << target.BitIndex
+		if masks[target.GroupID] == def.Groups[target.GroupID] {
+			p.Unlocked[def.ID] = true
+			return true
 		}
 	}
-	return unlocked
+	if isTime || isGame { // the level or game is over, so the group starts again
+		masks[target.GroupID] = 0
+		groupPrefix := fmt.Sprintf("%d:", target.GroupID)
+		maps.DeleteFunc(counts, func(key string, _ int64) bool { return strings.HasPrefix(key, groupPrefix) })
+		slog.Debug("achievement group reset", "achievement", def.Code, "group", target.GroupID, "event", eventKey)
+	}
+	return false
 }
 
 type AchievementUnlockedPayload struct {
@@ -372,171 +250,60 @@ type AchievementUnlockedPayload struct {
 }
 
 func (e *AchievementEngine) onAchievementUnlocked(playerID string, def *AchievementDef) {
-	message := fmt.Sprintf("[Achievement]: %s unlocked %s!", playerID, def.Title)
 	slog.Info("achievement unlocked", "player_id", playerID, "achievement", def.Code, "achievement_id", def.ID)
-	ev := ServerEvent{
+	select {
+	case e.serverEventChan <- ServerEvent{
 		Type:     EventTypeAchievementUnlocked,
 		PlayerID: playerID,
 		Value:    def.ID.String(),
 		Object: AchievementUnlockedPayload{
-			Message:              message,
+			Message:              fmt.Sprintf("[Achievement]: %s unlocked %s!", playerID, def.Title),
 			IsGlobalAnnouncement: def.IsGlobalAnnouncement,
 		},
-	}
-	select {
-	case e.serverEventChan <- ev:
+	}:
 	case <-e.gameDestroyChan:
 		// Game is gone and the server listener with it; don't block forever.
 		slog.Warn("achievement unlock dropped, game destroyed", "achievement", def.Code, "player_id", playerID)
 	}
 }
 
-func (e *AchievementEngine) registerActiveListeners(def *AchievementDef) {
-	for reqType, targets := range e.invertedIndex {
-		for _, target := range targets {
-			if target.AchievementID == def.ID {
-				if e.activeListeners[reqType] == nil {
-					var count int64
-					e.activeListeners[reqType] = &count
-				}
-				*e.activeListeners[reqType]++
-			}
-		}
-	}
-}
-
-func (e *AchievementEngine) getTargetValue(achID uuid.UUID, groupID int, bitIndex uint8) (int64, bool) {
-	for _, targets := range e.invertedIndex {
-		for _, target := range targets {
-			if target.AchievementID == achID && target.GroupID == groupID && target.BitIndex == bitIndex {
-				return target.TargetValue, true
-			}
-		}
-	}
-	return 0, false
-}
-
+// ExportPlayerProgress returns copies, because the caller saves them in the
+// background.
 func (e *AchievementEngine) ExportPlayerProgress(playerID string) []AchProgressDTO {
-	e.RLock()
+	e.Lock()
+	defer e.Unlock()
 	p, exists := e.playerSessions[playerID]
-	e.RUnlock()
-
 	if !exists {
 		return nil
 	}
-
-	p.Lock()
-	defer p.Unlock()
-
-	allAchIDs := make(map[uuid.UUID]bool)
-	for key := range p.ReqValues {
-		if parts := strings.SplitN(key, ":", 2); len(parts) == 2 {
-			if id, err := uuid.Parse(parts[0]); err == nil {
-				allAchIDs[id] = true
-			}
-		}
-	}
-	for achID := range p.GroupMasks {
-		allAchIDs[achID] = true
-	}
-	for achID := range p.Unlocked {
-		allAchIDs[achID] = true
-	}
-
-	progressMap := make(map[uuid.UUID]map[string]int64)
-	for achID := range allAchIDs {
-		progressMap[achID] = make(map[string]int64)
-	}
-
-	for key, count := range p.ReqValues {
-		parts := strings.SplitN(key, ":", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		achID, err := uuid.Parse(parts[0])
-		if err != nil {
-			continue
-		}
-		progressMap[achID][parts[1]] = count
-	}
-
 	var dtoList []AchProgressDTO
-	for achID, progData := range progressMap {
-		if progData == nil {
-			progData = make(map[string]int64)
-		}
-
+	for achID, counts := range p.Counts {
 		dtoList = append(dtoList, AchProgressDTO{
 			AchievementID: achID,
 			IsUnlocked:    p.Unlocked[achID],
-			Progress:      progData,
+			Progress:      maps.Clone(counts),
 		})
 	}
-
 	return dtoList
 }
 
-func (e *AchievementEngine) GetAllDefinitions() []*AchievementDef {
-	e.RLock()
-	defer e.RUnlock()
-
-	defs := make([]*AchievementDef, 0, len(e.catalog))
-	for _, def := range e.catalog {
-		defs = append(defs, def)
-	}
-	return defs
-}
-
-func (e *AchievementEngine) IsUnlocked(playerID string, achID uuid.UUID) bool {
-	e.RLock()
-	p, exists := e.playerSessions[playerID]
-	e.RUnlock()
-
-	if !exists {
-		return false
-	}
-
-	p.Lock()
-	defer p.Unlock()
-	return p.Unlocked[achID]
-}
-
-func (e *AchievementEngine) GetProgress(playerID string, achID uuid.UUID) map[string]int64 {
-	e.RLock()
-	p, exists := e.playerSessions[playerID]
-	e.RUnlock()
-
-	progress := make(map[string]int64)
-	if !exists {
-		return progress
-	}
-
-	p.Lock()
-	defer p.Unlock()
-
-	prefix := achID.String() + ":"
-	for k, v := range p.ReqValues {
-		if strings.HasPrefix(k, prefix) {
-			subKey := strings.TrimPrefix(k, prefix)
-			progress[subKey] = v
-		}
-	}
-	return progress
-}
-
 func (e *AchievementEngine) BuildClientAchievementPayload(playerID string) []AchievementView {
+	e.Lock()
+	defer e.Unlock()
+	p, exists := e.playerSessions[playerID]
+	if !exists {
+		p = &PlayerProgress{}
+	}
 	var viewList []AchievementView
-
-	for _, def := range e.GetAllDefinitions() {
-		isUnlocked := e.IsUnlocked(playerID, def.ID)
-		progress := e.GetProgress(playerID, def.ID)
-
+	for _, def := range e.catalog.Defs {
+		progress := make(map[string]int64)
+		maps.Copy(progress, p.Counts[def.ID])
 		viewList = append(viewList, AchievementView{
 			AchievementID: def.ID,
 			Code:          def.Code,
 			Title:         def.Title,
 			Description:   def.Description,
-			IsUnlocked:    isUnlocked,
+			IsUnlocked:    p.Unlocked[def.ID],
 			Progress:      progress,
 			MaxProgress:   def.MaxProgress,
 		})

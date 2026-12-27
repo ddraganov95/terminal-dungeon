@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"slices"
 	"time"
 )
 
@@ -12,28 +13,23 @@ type Level struct {
 	Entities          map[string]GameObject
 	posEntities       map[Position][]GameObject
 	Effects           map[string]Effect
-	AllAttacks        map[int]Attack
 	PlayerSpawnPoints []Position
 	EnemySpawnPoints  []Position
-	Floor             [][]rune
 	Enemies           []*Enemy
 	Projectiles       []*Projectile
 }
-type Zone struct {
-	Entity
-	WallCreator func(id string, pos Position) GameObject
-	sizeX       int
-	sizeY       int
-}
 
+// InitializeLevel returns an empty level with walls around it.
 func InitializeLevel() *Level {
 	slog.Debug("preparing level")
-	return &Level{
+	level := &Level{
 		Entities:    make(map[string]GameObject),
 		posEntities: make(map[Position][]GameObject),
 		Effects:     make(map[string]Effect),
 		CreatedAt:   time.Now(),
 	}
+	level.addBox(0, 0, LevelSizeX, LevelSizeY, "Wall")
+	return level
 }
 
 // newLevelLayout builds the terrain and chooses the player and enemy spawn
@@ -41,10 +37,27 @@ func InitializeLevel() *Level {
 // layout is valid before any players or enemies are placed.
 func newLevelLayout() *Level {
 	level := InitializeLevel()
-	level.InitializeField()
-	level.InitializeWalls()
-	level.InitializeZoneObjects()
-	level.InitializeSpawnPoints()
+	for range MaxRegularZonesPerLevel {
+		width := rand.Intn(MaxRegularZoneSizeX) + MinRegularZoneSizeX
+		height := rand.Intn(MaxRegularZoneSizeY) + MinRegularZoneSizeY
+		x := rand.Intn(LevelSizeX-width-2) + 1
+		y := rand.Intn(LevelSizeY-height-2) + 1
+		level.addBox(x, y, width, height, fmt.Sprintf("Zone_%d_%d", x, y))
+	}
+
+	var free []Position
+	for y := 1; y < LevelSizeY-1; y++ {
+		for x := 1; x < LevelSizeX-1; x++ {
+			pos := Position{X: x, Y: y}
+			if !level.IsBlocked(pos) && level.HasClearExitPath(pos) {
+				free = append(free, pos)
+			}
+		}
+	}
+	rand.Shuffle(len(free), func(i, j int) { free[i], free[j] = free[j], free[i] })
+	playerCount := min(PlayerSpawnPointsPerLevel, len(free))
+	level.PlayerSpawnPoints = free[:playerCount]
+	level.EnemySpawnPoints = free[playerCount:]
 	return level
 }
 
@@ -60,58 +73,37 @@ func NewLevel(game *Game) {
 			continue
 		}
 		game.SpawnPlayer(player)
-		player.HealToFull()
+		player.CurrentHealth = player.MaxHealth
 	}
 
 	slog.Debug("players spawned", "game_id", game.GameId)
-	rules := GetSpawnRulesForLevel(game.GetAveragePlayerLevel())
-	game.SpawnEnemies(rules)
+	game.SpawnEnemies(GetSpawnRulesForLevel(game.GetAveragePlayerLevel()))
 	slog.Debug("level generated", "game_id", game.GameId, "level", game.TotalLevels, "enemies", game.EnemiesSpawned)
 }
 
 func (level *Level) Update(game *Game) {
-	if game.State != StateGamePlaying {
-		return
-	}
 	activePlayers := game.GetActivePlayers()
 	if len(activePlayers) == 0 {
 		return
 	}
 
-	alivePlayers := false
-	for _, player := range activePlayers {
-		if player.IsAlive() {
-			alivePlayers = true
-			break
-		}
-	}
-	if !alivePlayers {
+	if !slices.ContainsFunc(activePlayers, (*Player).IsAlive) {
 		game.CreateLog("%s Everyone Died", LogError)
 		game.CreateLog("%s Game Over!", LogError)
 		game.State = StateGameOver
 		return
 	}
 
-	aliveEnemies := false
-	for _, entity := range game.Level.Entities {
-		if entity.GetTeam() == TeamEnemy {
-			if living, ok := entity.(Living); ok && living.IsAlive() {
-				aliveEnemies = true
-				break
-			}
-		}
-	}
-	if !aliveEnemies {
+	if !slices.ContainsFunc(level.Enemies, (*Enemy).IsAlive) {
 		game.CreateLog("%s Enemies Are All dead", LogSuccess)
-		for _, player := range game.GetActivePlayers() {
+		for _, player := range activePlayers {
 			player.LevelsCompleted++
 		}
 		game.LevelsCompleted++
-		elapsedSeconds := int64(time.Since(level.CreatedAt).Seconds())
 		game.AchievementEngine.PublishEvent(AchievementEvent{
 			PlayerIDs: game.GetActiveAndAlivePlayerID(),
 			Key:       "TIME:level_speedrun",
-			Amount:    elapsedSeconds,
+			Amount:    int64(time.Since(level.CreatedAt).Seconds()),
 		})
 		game.ServerEventChan <- ServerEvent{
 			Type:   EventTypeLevelCompleted,
@@ -121,100 +113,18 @@ func (level *Level) Update(game *Game) {
 	}
 }
 
-func (level *Level) InitializeField() {
-	tile := SymbolDefaultLevelTile
-	level.Floor = make([][]rune, LevelSizeY)
-	for row := 0; row < LevelSizeY; row++ {
-		level.Floor[row] = make([]rune, LevelSizeX)
-		for column := 0; column < LevelSizeX; column++ {
-			level.Floor[row][column] = tile
+// addBox adds the walls of a hollow rectangle.
+func (level *Level) addBox(startX, startY, width, height int, id string) {
+	line := func(x, y, dx, dy, length int, side string) {
+		for i := range length {
+			pos := Position{X: x + i*dx, Y: y + i*dy}
+			level.AddEntity(CreateWall(fmt.Sprintf("%s%s_%d+%d", id, side, pos.X, pos.Y), pos))
 		}
 	}
-}
-
-func (level *Level) InitializeWalls() {
-	level.GenerateLine(0, 0, 1, 0, LevelSizeX, CreateWall, "TopWall")
-	level.GenerateLine(0, LevelSizeY-1, 1, 0, LevelSizeX, CreateWall, "BotWall")
-	level.GenerateLine(0, 0, 0, 1, LevelSizeY, CreateWall, "LeftWall")
-	level.GenerateLine(LevelSizeX-1, 0, 0, 1, LevelSizeY, CreateWall, "RightWall")
-}
-
-func (level *Level) InitializeSpawnPoints() {
-	allPositions := level.GetUnblockedInnerPositions()
-	availablePositions := level.GetExitablePositions(allPositions)
-
-	rand.Shuffle(len(availablePositions), func(i, j int) {
-		availablePositions[i], availablePositions[j] = availablePositions[j], availablePositions[i]
-	})
-
-	desiredCount := PlayerSpawnPointsPerLevel
-	if len(availablePositions) < desiredCount {
-		desiredCount = len(availablePositions)
-	}
-
-	level.PlayerSpawnPoints = availablePositions[:desiredCount]
-	level.EnemySpawnPoints = availablePositions[desiredCount:]
-}
-
-func (level *Level) InitializeZoneObjects() {
-	for i := 0; i < MaxRegularZonesPerLevel; i++ {
-		level.AddZone(level.NewRandomZone())
-	}
-}
-
-func (level *Level) NewRandomZone() *Zone {
-	width := rand.Intn(MaxRegularZoneSizeX) + MinRegularZoneSizeX
-	height := rand.Intn(MaxRegularZoneSizeY) + MinRegularZoneSizeY
-
-	maxRangeX := LevelSizeX - width - 2
-	maxRangeY := LevelSizeY - height - 2
-
-	x := rand.Intn(maxRangeX) + 1
-	y := rand.Intn(maxRangeY) + 1
-
-	return &Zone{
-		sizeX:       width,
-		sizeY:       height,
-		ID:          fmt.Sprintf("Zone_%d_%d", x, y),
-		Position:    Position{X: x, Y: y},
-		Blocker:     true,
-		WallCreator: CreateWall,
-	}
-}
-
-func (level *Level) AddZone(zone *Zone) {
-	startX, startY := zone.Position.X, zone.Position.Y
-	w, h := zone.GetSize()
-
-	level.GenerateLine(startX, startY, 1, 0, w, zone.WallCreator, zone.GetID()+"Top")
-	level.GenerateLine(startX, startY+h-1, 1, 0, w, zone.WallCreator, zone.GetID()+"Bot")
-	level.GenerateLine(startX, startY, 0, 1, h, zone.WallCreator, zone.GetID()+"Left")
-	level.GenerateLine(startX+w-1, startY, 0, 1, h, zone.WallCreator, zone.GetID()+"Right")
-
-	if zone.GetInteriorFilled() {
-		for y := 1; y < h-1; y++ {
-			for x := 1; x < w-1; x++ {
-				posX := startX + x
-				posY := startY + y
-				id := fmt.Sprintf("%s_tile_%d+%d", zone.GetID(), posX, posY)
-				pos := Position{X: posX, Y: posY}
-
-				tile := zone.WallCreator(id, pos)
-				level.AddEntity(tile)
-			}
-		}
-	}
-}
-
-func (level *Level) GenerateLine(startX, startY, dx, dy, length int, create func(string, Position) GameObject, prefix string) {
-	for i := 0; i < length; i++ {
-		x := startX + (i * dx)
-		y := startY + (i * dy)
-		id := fmt.Sprintf("%s_%d+%d", prefix, x, y)
-		pos := Position{X: x, Y: y}
-		linePiece := create(id, pos)
-		level.AddEntity(linePiece)
-	}
+	line(startX, startY, 1, 0, width, "Top")
+	line(startX, startY+height-1, 1, 0, width, "Bot")
+	line(startX, startY, 0, 1, height, "Left")
+	line(startX+width-1, startY, 0, 1, height, "Right")
 }
 
 func (game *Game) SpawnEnemies(rules []SpawnRule) {
@@ -231,9 +141,8 @@ func (game *Game) SpawnEnemies(rules []SpawnRule) {
 			pos := availablePositions[posIndex]
 			posIndex++
 			if _, taken := game.Level.GetEntityAt(pos); !taken {
-				id := fmt.Sprintf("%s %d", rule.EnemyType.String(), spawned+1)
-				enemy := CreateEnemy(id, pos, rule.EnemyType)
-				game.AddEnemy(enemy)
+				id := fmt.Sprintf("%s %d", rule.EnemyType, spawned+1)
+				game.AddEnemy(CreateEnemy(id, pos, rule.EnemyType))
 				spawned++
 			}
 		}
@@ -241,46 +150,36 @@ func (game *Game) SpawnEnemies(rules []SpawnRule) {
 }
 
 func (level *Level) GetEntityAt(pos Position) ([]GameObject, bool) {
-	entities, exists := level.posEntities[pos]
-	if len(entities) == 0 {
-		return nil, false
-	}
-	return entities, exists
+	entities := level.posEntities[pos]
+	return entities, len(entities) > 0
 }
 
-func (level *Level) GetBlockerAt(pos Position) (GameObject, bool) {
-	if entities, found := level.GetEntityAt(pos); found {
-		for _, entity := range entities {
-			if entity.IsBlocking() {
-				return entity, true
-			}
-
+func (level *Level) IsBlocked(pos Position) bool {
+	for _, entity := range level.posEntities[pos] {
+		if entity.IsBlocking() {
+			return true
 		}
 	}
-	return nil, false
+	return false
 }
 
 func (level *Level) GetAttackableAt(pos Position) (Attackable, bool) {
-	if entities, found := level.GetEntityAt(pos); found {
-		for _, entity := range entities {
-			if attackable, ok := entity.(Attackable); ok {
-				return attackable, true
-			}
+	for _, entity := range level.posEntities[pos] {
+		if attackable, ok := entity.(Attackable); ok {
+			return attackable, true
 		}
 	}
 	return nil, false
 }
 
 func (level *Level) GetSpawnPoint() (Position, bool) {
-	index := rand.Intn(len(level.PlayerSpawnPoints))
-	pos := level.PlayerSpawnPoints[index]
-	if _, blocked := level.GetBlockerAt(pos); !blocked {
+	pos := level.PlayerSpawnPoints[rand.Intn(len(level.PlayerSpawnPoints))]
+	if !level.IsBlocked(pos) {
 		return pos, true
-	} else {
-		for _, spawnPos := range level.PlayerSpawnPoints {
-			if _, blocked := level.GetBlockerAt(spawnPos); !blocked {
-				return spawnPos, true
-			}
+	}
+	for _, pos := range level.PlayerSpawnPoints {
+		if !level.IsBlocked(pos) {
+			return pos, true
 		}
 	}
 	return Position{}, false
@@ -295,23 +194,6 @@ func (level *Level) PutEntityAtPosition(entity GameObject, pos Position) bool {
 	return false
 }
 
-func (level *Level) CreateRandomPosition() Position {
-	return Position{
-		X: rand.Intn(LevelSizeX-2) + 1,
-		Y: rand.Intn(LevelSizeY-2) + 1,
-	}
-}
-
-func (level *Level) GetExitablePositions(allPositions []Position) []Position {
-	var availablePositions []Position
-	for _, pos := range allPositions {
-		if level.HasClearExitPath(pos) {
-			availablePositions = append(availablePositions, pos)
-		}
-	}
-	return availablePositions
-}
-
 func (level *Level) HasClearExitPath(pos Position) bool {
 	dirs := []Position{{0, -1}, {0, 1}, {-1, 0}, {1, 0}}
 	limits := []int{MaxRegularZoneSizeY, MaxRegularZoneSizeY, MaxRegularZoneSizeX, MaxRegularZoneSizeX}
@@ -320,11 +202,7 @@ func (level *Level) HasClearExitPath(pos Position) bool {
 		clear := true
 		for step := 1; step <= limits[i]; step++ {
 			checkPos := Position{X: pos.X + d.X*step, Y: pos.Y + d.Y*step}
-			if checkPos.X <= 0 || checkPos.X >= LevelSizeX-1 || checkPos.Y <= 0 || checkPos.Y >= LevelSizeY-1 {
-				clear = false
-				break
-			}
-			if _, blocked := level.GetBlockerAt(checkPos); blocked {
+			if checkPos.X <= 0 || checkPos.X >= LevelSizeX-1 || checkPos.Y <= 0 || checkPos.Y >= LevelSizeY-1 || level.IsBlocked(checkPos) {
 				clear = false
 				break
 			}
@@ -334,37 +212,6 @@ func (level *Level) HasClearExitPath(pos Position) bool {
 		}
 	}
 	return false
-}
-
-func (level *Level) GetUnblockedInnerPositions() []Position {
-	var availableSpots []Position
-	for y := 1; y < LevelSizeY-1; y++ {
-		for x := 1; x < LevelSizeX-1; x++ {
-			pos := Position{X: x, Y: y}
-			if _, blocked := level.GetBlockerAt(pos); !blocked {
-				availableSpots = append(availableSpots, pos)
-			}
-		}
-	}
-	return availableSpots
-}
-
-func (zone *Zone) GetSize() (int, int) {
-	return zone.sizeX, zone.sizeY
-}
-
-func (zone *Zone) GetInteriorFilled() bool {
-	return false
-}
-
-func GridDistance(pos1, pos2 Position) int {
-	dx := abs(pos1.X - pos2.X)
-	dy := abs(pos1.Y - pos2.Y)
-
-	if dx > dy {
-		return dx
-	}
-	return dy
 }
 
 func IsPositionInBounds(pos Position) bool {
@@ -378,9 +225,8 @@ func GetSpawnRulesForLevel(playerLevel int) []SpawnRule {
 	var validRules []SpawnRule
 	for _, rule := range GlobalSpawnRules {
 		if playerLevel >= rule.MinLevel && playerLevel <= rule.MaxLevel {
-			ruleCopy := rule
-			ruleCopy.Count = rule.CalcCount(playerLevel)
-			validRules = append(validRules, ruleCopy)
+			rule.Count = rule.CalcCount(playerLevel)
+			validRules = append(validRules, rule)
 		}
 	}
 	return validRules

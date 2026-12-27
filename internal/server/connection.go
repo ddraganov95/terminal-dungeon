@@ -8,6 +8,7 @@ import (
 	"time"
 	"uuid"
 
+	"unnamed-game/internal/db"
 	"unnamed-game/internal/game"
 	"unnamed-game/internal/safe"
 
@@ -16,39 +17,16 @@ import (
 
 var errGameEnded = errors.New("game has ended")
 
-func (server *Server) InitializeConnection(g *game.Game, username string) error {
-	server.mu.Lock()
-	oldConn, exists := server.activeConns[username]
-	if exists {
-		delete(server.activeConns, username)
-	}
-	server.mu.Unlock()
-
-	if exists && oldConn != nil {
-		slog.Info("closing old connection for reconnecting player", "player_id", username)
-		oldConn.Conn.Close()
-	}
-
-	g.Mu.RLock()
-	defer g.Mu.RUnlock()
-
-	return nil
-}
-
-func (server *Server) RegisterPlayer(g *game.Game, playerID string, conn *GameWSConnection) error {
-	userID, err := uuid.Parse(conn.UserID)
+func (server *Server) RegisterPlayer(ctx context.Context, g *game.Game, player *db.SessionUser, conn *GameWSConnection) error {
+	userConfig, err := server.db.FetchUserConfiguration(ctx, player.UserID)
 	if err != nil {
-		return errors.New("invalid user ID format in session")
-	}
-	userConfig, err := server.db.FetchUserConfiguration(conn.Ctx, userID)
-	if err != nil {
-		return errors.New(err.Error())
+		return err
 	}
 
 	respChan := make(chan error, 1)
 	if !g.SendEvent(game.GameEvent{
 		Type:     game.EventTypeConnect,
-		PlayerID: playerID,
+		PlayerID: player.PlayerID,
 		RespChan: respChan,
 		Object:   userConfig.Keybinds,
 		ConnID:   conn.ConnID,
@@ -66,23 +44,16 @@ func (server *Server) RegisterPlayer(g *game.Game, playerID string, conn *GameWS
 	}
 
 	server.mu.Lock()
-	server.activeConns[playerID] = conn
+	server.activeConns[player.PlayerID] = conn
 	server.mu.Unlock()
 	return nil
 }
 
 func (server *Server) streamFrames(g *game.Game, playerID string, conn *GameWSConnection) {
 	g.Mu.RLock()
-	var playerChan chan string
-	for _, p := range g.Players {
-		if p.GetID() == playerID {
-			playerChan = p.DisplayChan
-			break
-		}
-	}
+	player, exists := g.GetPlayerByID(playerID)
 	g.Mu.RUnlock()
-
-	if playerChan == nil {
+	if !exists {
 		return
 	}
 
@@ -90,7 +61,7 @@ func (server *Server) streamFrames(g *game.Game, playerID string, conn *GameWSCo
 		select {
 		case <-g.DestroyChan:
 			return
-		case frame := <-playerChan:
+		case frame := <-player.DisplayChan:
 			if err := conn.WriteText(frame); err != nil {
 				return
 			}
@@ -102,17 +73,14 @@ func (server *Server) readPlayerInputs(g *game.Game, playerID string, conn *webs
 	for {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
-			break
+			return
 		}
-
-		if len(msg) > 0 {
-			if !g.SendEvent(game.GameEvent{
-				PlayerID: playerID,
-				Type:     game.EventTypeKey,
-				Key:      rune(msg[0]),
-			}) {
-				return // game ended
-			}
+		if len(msg) > 0 && !g.SendEvent(game.GameEvent{
+			PlayerID: playerID,
+			Type:     game.EventTypeKey,
+			Key:      rune(msg[0]),
+		}) {
+			return // game ended
 		}
 	}
 }
@@ -143,8 +111,7 @@ func (server *Server) handleServerEvent(g *game.Game, event game.ServerEvent) bo
 	case game.EventTypeGameDestroy:
 		// Players still connected were disconnected by the game just
 		// before this event, so their sessions are already being saved.
-		err := server.handleGameFinalization(g, event.Value)
-		event.RespChan <- err
+		event.RespChan <- server.handleGameFinalization(g, event.Value)
 	case game.EventTypeDeactivateGame:
 		server.mu.Lock()
 		delete(server.activeGames, g.GameId)
@@ -176,17 +143,18 @@ func (server *Server) handleServerEvent(g *game.Game, event game.ServerEvent) bo
 		server.runAsync("save achievement unlock", g.GameId, func(ctx context.Context) error {
 			return server.db.CallFunction(ctx, "player_achievement_unlock", userID, event.Value)
 		})
-		payload, ok := event.Object.(game.AchievementUnlockedPayload)
-		if ok {
-			if !payload.IsGlobalAnnouncement {
-				select {
-				case g.GameChat <- payload.Message:
-				default: // the game loop reads this, but may be waiting for us
-				}
+		if payload, ok := event.Object.(game.AchievementUnlockedPayload); ok && !payload.IsGlobalAnnouncement {
+			select {
+			case g.GameChat <- payload.Message:
+			default: // the game loop reads this, but may be waiting for us
 			}
 		}
 	case game.EventTypeLevelCompleted:
-		server.processAndSaveEvents(g, event)
+		if events, _ := event.Object.([]game.Event); len(events) > 0 {
+			server.runAsync("save game events", g.GameId, func(ctx context.Context) error {
+				return server.db.SaveGameEventsCopy(ctx, g.GameId, events)
+			})
+		}
 	case game.EventTypeGlobalChatMsg:
 		server.mu.RLock()
 		_, exists := server.activeConns[event.PlayerID]
@@ -198,7 +166,6 @@ func (server *Server) handleServerEvent(g *game.Game, event game.ServerEvent) bo
 		server.SendGlobalChatToDB(event.PlayerID, event.Value)
 	case game.EventTypeGameChatMsg:
 		g.BroadcastGameChat(event.PlayerID, event.Value)
-	default:
 	}
 	return false
 }
@@ -269,21 +236,6 @@ func (server *Server) DisconnectPlayer(g *game.Game, playerID string, targetConn
 		Type:     game.EventTypeDisconnect,
 		PlayerID: playerID,
 		ConnID:   targetConn.ConnID, // ignored by the game if this socket was replaced
-	})
-}
-func (s *Server) processAndSaveEvents(g *game.Game, event game.ServerEvent) {
-	events, ok := event.Object.([]game.Event)
-	if !ok {
-		slog.Error("level completed event has unexpected payload", "game_id", g.GameId, "type", fmt.Sprintf("%T", event.Object))
-		return
-	}
-	if len(events) == 0 {
-		return
-	}
-
-	//Call DB async
-	s.runAsync("save game events", g.GameId, func(ctx context.Context) error {
-		return s.db.SaveGameEventsCopy(ctx, g.GameId, events)
 	})
 }
 func (s *Server) runAsync(taskName string, gameID uuid.UUID, dbOp func(ctx context.Context) error) {

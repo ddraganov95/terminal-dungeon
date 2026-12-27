@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"unnamed-game/internal/game"
 )
@@ -26,10 +28,7 @@ func (server *Server) BroadcastGlobalMessage(msg string) {
 	// Fan out to every game: a channel delivers each value to only one
 	// reader, so games can't share one global chat channel.
 	server.mu.RLock()
-	games := make([]*game.Game, 0, len(server.activeGames))
-	for _, g := range server.activeGames {
-		games = append(games, g)
-	}
+	games := slices.Collect(maps.Values(server.activeGames))
 	server.mu.RUnlock()
 	for _, g := range games {
 		if !g.DeliverGlobalChat(msg) {
@@ -62,8 +61,7 @@ type AchievementNotificationPayload struct {
 
 func (server *Server) handleAchievementUnlockedEvent(payload string) {
 	var payloadJson AchievementNotificationPayload
-	err := json.Unmarshal([]byte(payload), &payloadJson)
-	if err != nil {
+	if err := json.Unmarshal([]byte(payload), &payloadJson); err != nil {
 		slog.Error("failed to unmarshal achievement unlocked payload", "error", err)
 		return
 	}
@@ -71,6 +69,5 @@ func (server *Server) handleAchievementUnlockedEvent(payload string) {
 		slog.Debug("achievement unlocked, not announced globally", "player_id", payloadJson.PlayerID, "title", payloadJson.Title)
 		return
 	}
-	message := fmt.Sprintf("[Achievement]: %s unlocked %s!", payloadJson.PlayerID, payloadJson.Title)
-	server.BroadcastGlobalMessage(message)
+	server.BroadcastGlobalMessage(fmt.Sprintf("[Achievement]: %s unlocked %s!", payloadJson.PlayerID, payloadJson.Title))
 }

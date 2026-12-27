@@ -1,6 +1,6 @@
 package game
 
-import "log/slog"
+import "slices"
 
 type Team uint8
 
@@ -18,6 +18,10 @@ type Entity struct {
 }
 type Position struct {
 	X, Y int
+}
+
+func (pos Position) Step(dir Direction) Position {
+	return Position{X: pos.X + dir.X, Y: pos.Y + dir.Y}
 }
 
 func (entity *Entity) GetID() string {
@@ -39,7 +43,6 @@ func CreateEntity(id string, pos Position, team Team) Entity {
 	return Entity{
 		ID:       id,
 		Position: pos,
-		Blocker:  false,
 		Team:     team,
 	}
 }
@@ -49,17 +52,21 @@ func (level *Level) AddEntity(object GameObject) {
 }
 func (level *Level) RemoveEntity(object GameObject) {
 	delete(level.Entities, object.GetID())
+	level.leaveTile(object)
+}
 
-	slice := level.posEntities[object.GetPosition()]
-	for i, entity := range slice {
+func (level *Level) leaveTile(object GameObject) {
+	pos := object.GetPosition()
+	objects := level.posEntities[pos]
+	for i, entity := range objects {
 		if entity.GetID() == object.GetID() {
-			level.posEntities[object.GetPosition()] = append(slice[:i], slice[i+1:]...)
+			objects = append(objects[:i], objects[i+1:]...)
+			level.posEntities[pos] = objects
 			break
 		}
 	}
-	// Clean up empty slices from the map to save memory
-	if len(level.posEntities[object.GetPosition()]) == 0 {
-		delete(level.posEntities, object.GetPosition())
+	if len(objects) == 0 {
+		delete(level.posEntities, pos)
 	}
 }
 func (level *Level) AddProjectile(projectile *Projectile) {
@@ -74,60 +81,36 @@ func (game *Game) AddEnemy(enemy *Enemy) {
 }
 
 func (level *Level) RemoveProjectile(projectile *Projectile) {
-	if projectile == nil {
-		slog.Warn("attempted to remove nil projectile")
-		return
-	}
 	if projectile.OnRemove != nil {
 		projectile.OnRemove()
 	}
-
 	level.RemoveEntity(projectile)
-	level.Projectiles = removeProjectileSlice(level.Projectiles, projectile)
-
+	level.Projectiles = without(level.Projectiles, projectile)
 }
-func removeProjectileSlice(slice []*Projectile, target *Projectile) []*Projectile {
-	for i, p := range slice {
-		if p == target {
-			// Build a new slice instead of shifting in place: an in-place
-			// remove mutates the array a caller may be ranging over (UpdateGame).
-			out := make([]*Projectile, 0, len(slice)-1)
-			out = append(out, slice[:i]...)
-			return append(out, slice[i+1:]...)
-		}
-	}
-	return slice
+
+// without returns a new slice: removing in place would change the array that
+// UpdateGame is ranging over.
+func without[T comparable](slice []T, target T) []T {
+	return slices.DeleteFunc(slices.Clone(slice), func(v T) bool { return v == target })
 }
 func (level *Level) RemoveEnemy(enemy *Enemy) {
 	level.RemoveEntity(enemy)
-	level.Enemies = removeEnemySlice(level.Enemies, enemy.GetID())
-}
-func removeEnemySlice(slice []*Enemy, id string) []*Enemy {
-	for i, e := range slice {
-		if e.GetID() == id {
-			// New slice, not an in-place shift: UpdateGame ranges over this array.
-			out := make([]*Enemy, 0, len(slice)-1)
-			out = append(out, slice[:i]...)
-			return append(out, slice[i+1:]...)
-		}
-	}
-	return slice
+	level.Enemies = without(level.Enemies, enemy)
 }
 
 func (level *Level) MoveEntity(object GameObject, newPos Position) {
-	//Remove from old position slice
-	oldSlice := level.posEntities[object.GetPosition()]
-	for i, e := range oldSlice {
-		if e.GetID() == object.GetID() {
-			level.posEntities[object.GetPosition()] = append(oldSlice[:i], oldSlice[i+1:]...)
-			break
-		}
-	}
-	if len(level.posEntities[object.GetPosition()]) == 0 {
-		delete(level.posEntities, object.GetPosition())
-	}
-
-	//Update position and add to new position slice
+	level.leaveTile(object)
 	object.SetPosition(newPos)
 	level.posEntities[newPos] = append(level.posEntities[newPos], object)
+}
+
+// TryStep moves the object one tile, unless the tile is blocked or outside the
+// level. It reports whether the object moved.
+func (level *Level) TryStep(object GameObject, dir Direction) bool {
+	pos := object.GetPosition().Step(dir)
+	if !IsPositionInBounds(pos) || level.IsBlocked(pos) {
+		return false
+	}
+	level.MoveEntity(object, pos)
+	return true
 }

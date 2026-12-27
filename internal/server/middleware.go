@@ -47,8 +47,8 @@ func (s *Server) withRequestLogging(next http.Handler) http.Handler {
 	})
 }
 
-// statusRecorder captures the status code and passes through the optional
-// interfaces the websocket upgrade and static files rely on.
+// statusRecorder captures the status code and passes through Hijack, which the
+// websocket upgrade relies on.
 type statusRecorder struct {
 	http.ResponseWriter
 	req      *http.Request
@@ -70,17 +70,6 @@ func (rec *statusRecorder) WriteHeader(code int) {
 func (rec *statusRecorder) Write(b []byte) (int, error) {
 	rec.written = true
 	return rec.ResponseWriter.Write(b)
-}
-
-func (rec *statusRecorder) Flush() {
-	if f, ok := rec.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-// Unwrap lets http.ResponseController reach the underlying writer.
-func (rec *statusRecorder) Unwrap() http.ResponseWriter {
-	return rec.ResponseWriter
 }
 
 // Hijack is called by the websocket upgrade. The connection is then owned by

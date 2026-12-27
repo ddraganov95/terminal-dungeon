@@ -36,8 +36,8 @@ func TestGoSafePanicDestroysGameWithPanicReason(t *testing.T) {
 	}
 	select {
 	case reason := <-reasons:
-		if reason != DestroyReasonPanic.String() {
-			t.Fatalf("destroy reason %q, want %q", reason, DestroyReasonPanic.String())
+		if reason != string(DestroyReasonPanic) {
+			t.Fatalf("destroy reason %q, want %q", reason, string(DestroyReasonPanic))
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no GameDestroy event sent after the panic")

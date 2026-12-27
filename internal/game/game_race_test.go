@@ -14,7 +14,8 @@ import (
 // ticker) plus a stand-in for the server listener.
 func startRealGame(t *testing.T) *Game {
 	t.Helper()
-	g := NewGame(uuid.NewV7(), testCatalog(t))
+	g := CreateGame(uuid.NewV7(), testCatalog(t))
+	g.Start()
 	fakeServer(t, g)
 	return g
 }

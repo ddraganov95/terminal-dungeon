@@ -4,10 +4,7 @@ package game
 const (
 	LogInfo                      = "[*]"
 	LogSuccess                   = "[+]"
-	LogWarn                      = "[!]"
 	LogError                     = "[-]"
-	LogDebug                     = "[?]"
-	ChatCursorDefault            = "[Say]"
 	ChatCursorGameChat           = "[Game]"
 	ChatCursorGlobalChat         = "[Global]"
 	ChatChannelDisplayGameChat   = "[1]"
@@ -16,33 +13,21 @@ const (
 
 // Elements to Draw
 const (
-	//SymbolPlayer     = '❤'
-	//SymbolPlayer     = '⊙'
-	SymbolArcher         = '★'
-	SymbolImp            = 'i'
-	SymbolPlayer         = '⊗'
-	SymbolGoblin         = '¶'
-	SymbolWallDefault    = '#'
-	SymbolArrowLeft      = '<'
-	SymbolArrowRight     = '>'
-	SymbolArrowUp        = '^'
-	SymbolArrovDown      = 'v'
-	SymbolArrowUpLeft    = '\\'
-	SymbolArrowUpRight   = '/'
-	SymbolArrowDownLeft  = '/'
-	SymbolArrowDownRight = '\\'
+	SymbolArcher       = '★'
+	SymbolImp          = 'i'
+	SymbolPlayer       = '⊗'
+	SymbolGoblin       = '¶'
+	SymbolWallDefault  = '#'
+	SymbolArrowLeft    = '<'
+	SymbolArrowRight   = '>'
+	SymbolArrowUp      = '^'
+	SymbolArrowDown    = 'v'
+	SymbolArrowFalling = '\\'
+	SymbolArrowRising  = '/'
 
 	SymbolOrb               = 'O'
 	SymbolDefault           = ' '
-	SymbolDefaultLevelTile  = ' '
-	SymbolSpellLeft         = '❄'
-	SymbolSpellRight        = '❄'
-	SymbolSpellUp           = '❄'
-	SymbolSpellDown         = '❄'
-	SymbolSpellUpLeft       = '❄'
-	SymbolSpellUpRight      = '❄'
-	SymbolSpellDownLeft     = '❄'
-	SymbolSpellDownRight    = '❄'
+	SymbolSpell             = '❄'
 	SymbolHitEffect         = 'x'
 	SymbolHitPoints         = '❤'
 	SymbolCurrentAttack     = '⚔'
@@ -71,12 +56,9 @@ const (
 	BasicAttackBaseDamage              = 30
 	ArrowAttackBaseDamage              = 10
 	SpellAttackBaseDamage              = 20
-	OrbAttackBaseDamage                = 10
-	OrbAttackProjectileDamage          = 15
 	BasicAttackBaseRange               = 1
 	ArrowAttackBaseRange               = 30
 	SpellAttackBaseRange               = 25
-	OrbAttackBaseRange                 = 15
 )
 
 // Level Constants
@@ -100,8 +82,6 @@ const (
 	MaxEventsLength      = 50 //EVENTS HISTORY LENGTH
 	MaxChatHistory       = 50
 	MaxChatMessageLength = 70
-	SidebarWidth         = 2
-	HorizontalPadding    = 1
 	VerticalPadding      = 1
 )
 

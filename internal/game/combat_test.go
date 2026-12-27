@@ -22,7 +22,7 @@ func TestEnemyMeleeDamagesPlayerWithReduction(t *testing.T) {
 	e := addEnemyAt(g, "g", EnemyGoblin, Position{X: 6, Y: 5})
 	e.CurrentAttackSpeed = 1 // ready to attack on this update
 
-	UpdateEnemy(g, e)
+	e.Update(g)
 
 	raw := BasicAttackBaseDamage * (100 + e.GetDamageMultiplierPercent()) / 100
 	want := raw * (100 - PlayerDamageReductionPercent) / 100
@@ -249,7 +249,7 @@ func TestEnemyChasesPlayerInAggroRange(t *testing.T) {
 	addPlayerAt(t, g, "alice", Position{X: 5, Y: 5})
 	e := addEnemyAt(g, "g", EnemyGoblin, Position{X: 15, Y: 5})
 	e.CurrentMovementSpeed = 1
-	UpdateEnemy(g, e)
+	e.Update(g)
 	if e.GetPosition() != (Position{X: 14, Y: 5}) {
 		t.Fatalf("enemy should step towards the player, at %v", e.GetPosition())
 	}
@@ -257,7 +257,7 @@ func TestEnemyChasesPlayerInAggroRange(t *testing.T) {
 	far := addEnemyAt(g, "far", EnemyGoblin, Position{X: 5, Y: 5 + EnemyDefaultAggroRange + 5})
 	far.CurrentMovementSpeed = 1
 	start := far.GetPosition()
-	UpdateEnemy(g, far)
+	far.Update(g)
 	if far.GetPosition() != start {
 		t.Errorf("enemy outside aggro range moved")
 	}

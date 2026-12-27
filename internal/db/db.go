@@ -103,36 +103,6 @@ func (c DBConfig) ConnString() string {
 	return u.String()
 }
 
-func (db *Database) QueryOne[T any](ctx context.Context, name string, args ...any) (T, error) {
-	var result T
-	placeholders := make([]string, len(args))
-	for i := range args {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-	}
-
-	query := fmt.Sprintf("SELECT * FROM %s(%s);", name, strings.Join(placeholders, ", "))
-
-	rows, err := db.pool.Query(ctx, query, args...)
-	if err != nil {
-		return result, fmt.Errorf("query failed (%s): %w", name, err)
-	}
-	defer rows.Close()
-
-	result, err = ScanSingleRow[T](rows)
-	if err != nil {
-		return result, err
-	}
-
-	return result, nil
-}
-func ScanSingleRow[T any](rows pgx.Rows) (T, error) {
-	var result T
-	result, err := pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[T])
-	if err != nil {
-		return result, fmt.Errorf("failed to scan row: %w", err)
-	}
-	return result, nil
-}
 func (db *Database) CallFunction(ctx context.Context, name string, args ...any) error {
 	placeholders := make([]string, len(args))
 	for i := range args {

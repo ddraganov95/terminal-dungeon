@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -18,13 +17,6 @@ type UserRef struct {
 	UserID   uuid.UUID `db:"user_id" json:"user_id"`
 	PlayerID string    `db:"player_id" json:"player_id"`
 }
-type User struct {
-	UserID    uuid.UUID `db:"user_id" json:"user_id"`
-	PlayerID  string    `db:"player_id" json:"player_id"`
-	LastLogin time.Time `db:"last_login" json:"last_login"`
-	CreatedAt time.Time `db:"created_at" json:"created_at"`
-}
-
 type UserStats struct {
 	UserID                 uuid.UUID `db:"user_id" json:"user_id"`
 	TotalXPGained          int64     `db:"total_xp_gained" json:"total_xp_gained"`
@@ -82,11 +74,6 @@ func (db *Database) UpdatePlayerAfterDisconnect(
 			continue
 		}
 
-		progressJSON, err := json.Marshal(dto.Progress)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal achievement progress: %w", err)
-		}
-
 		batch.Queue(`
 			INSERT INTO player_achievements_progress
 				(user_id, achievement_id, current_progress, updated_at)
@@ -95,7 +82,7 @@ func (db *Database) UpdatePlayerAfterDisconnect(
 			DO UPDATE SET
 				current_progress = EXCLUDED.current_progress,
 				updated_at = NOW()
-		`, userID, dto.AchievementID, progressJSON)
+		`, userID, dto.AchievementID, dto.Progress)
 	}
 
 	batch.Queue(`
@@ -139,21 +126,9 @@ func (db *Database) UpdatePlayerAfterDisconnect(
 		}
 	}
 
-	var stats UserStats
-	if err := br.QueryRow().Scan(
-		&stats.UserID,
-		&stats.TotalXPGained,
-		&stats.TotalDamageDealt,
-		&stats.TotalDamageTaken,
-		&stats.TotalGameTime,
-		&stats.TotalLevelsCompleted,
-		&stats.TotalDeaths,
-		&stats.HighestPlayerLevel,
-		&stats.TotalEnemiesKilled,
-		&stats.TotalAchievementPoints,
-		&stats.HighestScore,
-		&stats.HighestScoreAchievedAt,
-	); err != nil {
+	rows, _ := br.Query() // an error is returned by CollectOneRow
+	stats, err := pgx.CollectOneRow(rows, pgx.RowToAddrOfStructByName[UserStats])
+	if err != nil {
 		return nil, fmt.Errorf("failed to scan updated user stats: %w", err)
 	}
 
@@ -164,7 +139,7 @@ func (db *Database) UpdatePlayerAfterDisconnect(
 		return nil, fmt.Errorf("failed to commit disconnect update: %w", err)
 	}
 
-	return &stats, nil
+	return stats, nil
 }
 
 type UserProfileSummary struct {
@@ -201,14 +176,10 @@ func (db *Database) FetchUserSummary(ctx context.Context, userID string) (*UserP
 	WHERE us.user_id = $1;
 	`
 
-	rows, err := db.pool.Query(ctx, query, userID)
+	rows, _ := db.pool.Query(ctx, query, userID) // an error is returned by CollectOneRow
+	userProfile, err := pgx.CollectOneRow(rows, pgx.RowToAddrOfStructByNameLax[UserProfileSummary])
 	if err != nil {
 		return nil, fmt.Errorf("failed to scan updated user: %w", err)
 	}
-	userProfile, err := pgx.CollectOneRow(rows, pgx.RowToStructByNameLax[UserProfileSummary])
-	if err != nil {
-		return nil, fmt.Errorf("failed to scan updated user: %w", err)
-	}
-
-	return &userProfile, nil
+	return userProfile, nil
 }

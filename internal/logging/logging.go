@@ -20,12 +20,10 @@ func New(w io.Writer, level string) *slog.Logger {
 	}))
 }
 
-// Setup builds the logger from LOG_LEVEL, installs it as the default for both
-// log/slog and the standard log package, and returns it.
-func Setup() *slog.Logger {
-	logger := New(os.Stdout, os.Getenv("LOG_LEVEL"))
-	slog.SetDefault(logger)
-	return logger
+// Setup builds the logger from LOG_LEVEL and installs it as the default for both
+// log/slog and the standard log package.
+func Setup() {
+	slog.SetDefault(New(os.Stdout, os.Getenv("LOG_LEVEL")))
 }
 
 // ParseLevel maps a level name to a slog.Level, defaulting to info.
