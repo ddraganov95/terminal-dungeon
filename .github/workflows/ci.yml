@@ -143,8 +143,6 @@ jobs:
       - name: Check the live site
         run: curl -fsS --max-time 10 --retry 5 --retry-all-errors -o /dev/null https://terminal-dungeon.duckdns.org/
 
-  # Report only for now: these tools have open findings in existing code. Once
-  # those are reviewed, remove continue-on-error so new findings fail the run.
   analysis:
     runs-on: ubuntu-latest
     timeout-minutes: 15

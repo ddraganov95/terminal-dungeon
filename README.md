@@ -1,23 +1,26 @@
 # Terminal Dungeon
 
-A real-time, multiplayer dungeon crawler that runs entirely on the server and plays in the browser as a terminal.
+[![CI/CD](https://github.com/ddraganov95/unnamed-game/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ddraganov95/unnamed-game/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-The Go server owns all game state. It simulates each game in its own goroutines, renders every frame to text, and streams the frames over WebSockets to an [xterm.js](https://xtermjs.org/) terminal in the browser. The browser sends back raw keystrokes. Player profiles, stats, achievements, leaderboards and chat are stored in PostgreSQL.
+A real-time, two-player co-op dungeon crawler, written in Go, that runs entirely on the server and plays in the browser as a terminal.
+
+**▶ [Play it now](https://terminal-dungeon.duckdns.org)**: "Play as guest" needs no account. You need a keyboard and a wide screen.
 
 ![Gameplay](docs/game-demo.gif)
 
-▶ [Watch the 1-minute demo (MP4)](docs/game-demo.mp4)
+[Watch the 1-minute demo (MP4)](docs/game-demo.mp4)
 
-## Status
+The Go server owns all game state. It simulates each game in its own goroutines, renders every frame to text, and streams the frames over WebSockets to an [xterm.js](https://xtermjs.org/) terminal in the browser. The browser only sends back keystrokes. Player profiles, stats, achievements, leaderboards and chat are stored in PostgreSQL.
 
-Work in progress. What exists today:
+## Highlights
 
-- The game server, the game itself and the browser client (login, lobby, game screen).
-- Accounts with Amazon Cognito (email or Google), and one-click guests.
-- Persistence in PostgreSQL, with numbered schema migrations.
-- Unit, database and end-to-end integration tests.
-- A Docker image, and a Compose file that runs one or two servers with PostgreSQL locally.
-- CI on every pull request. Each merge to `main` that passes publishes the image to a private Amazon ECR registry, tagged `latest` and with the commit SHA.
+- **Server-side game loop:** 33 ticks a second per game. Players' input goes through a queue, and a slow client can't stall the game. [How it works](#game-loop)
+- **Failures stay small:** a crash in one game ends only that game, with its players' progress saved. On shutdown, players' progress is saved before the server stops. [Resilience](#resilience)
+- **Real accounts:** Amazon Cognito with email or Google (OAuth with PKCE), and guests with one click. The game never sees a password. [Login](#login)
+- **Achievements as data:** a new one is a database row with AND/OR requirements, not new code. [Achievement engine](#achievement-engine)
+- **Tested against the real thing:** unit, race-detector and end-to-end tests with real servers and a real PostgreSQL, on every pull request. [Tests](#tests)
+- **Deployed automatically:** each merge that passes CI goes live on AWS, which is described in CloudFormation. [Deployment](#deployment)
 
 ## Gameplay
 
@@ -51,7 +54,7 @@ Work in progress. What exists today:
 The bar along the top shows ❤ health, ⚔ equipped attack, ✦ XP towards the next level, ᛟ player level, ⚑ dungeon level and ★ score. On the map, `⊗` is a player, `¶` a goblin, `★` an archer, `i` an imp and `#` a wall.
 
 <p align="center">
-  <img src="docs/intermission.png" alt="Level complete summary">
+  <img src="docs/intermission.png" alt="Level complete summary" width="450">
 </p>
 
 Clearing a level shows a summary of the run so far, and any player still alive can press Space to continue.
@@ -76,7 +79,7 @@ Each player's keybinds are saved to their profile from the lobby's configuration
 
 ### Lobby
 
-- **Profile:** lifetime totals (kills, XP, damage dealt and taken, deaths, levels completed, play time, highest level and score).
+- **Profile:** lifetime totals (kills, XP, damage dealt and taken, deaths, levels completed, play time) and highest level.
 - **Achievements:** progress and unlocked achievements.
 - **Leaderboard:** ranked by highest score, with paging. It opens on the page that contains the current player.
 - **Global chat:** shared by every lobby and every game on every server instance. Unlocking some achievements announces it here.
@@ -137,7 +140,7 @@ flowchart LR
 - Achievements are data, not code. Each one is a row whose JSONB requirements look like `{"group_id": 1, "req_type": "kill:goblin", "target_value": 10}`.
 - At startup the server loads the catalog and builds an inverted index from event key (`kill:goblin`, `TIME:level_speedrun`, …) to the requirements that event can advance.
 - Requirements in the same group must all be met (AND); meeting any one group unlocks the achievement (OR). For example, *Beginner Slayer* is "kill 10 goblins OR 1 archer", and *Speedy Goblin Slayer* is "clear a level in under 60 seconds AND kill 3 goblins". Progress within a group is a bitmask, so "is this group complete?" is a single integer comparison.
-- Events no loaded player is tracking are dropped before they reach the engine's queue.
+- Events are counted inside the game loop, so a save that follows always includes them.
 
 ### Persistence
 
@@ -155,7 +158,7 @@ flowchart LR
 
 ### Resilience
 
-- **Panics.** Every goroutine runs under panic recovery. A panic inside a game ends only that game, through the normal destroy path: players are disconnected, their sessions are saved and the game's row is finalised. The server and other games keep running.
+- **Panics.** Game and request goroutines run under panic recovery. A panic inside a game ends only that game, through the normal destroy path: players are disconnected, their sessions are saved and the game's row is finalised. The server and other games keep running.
 - **Graceful shutdown.** On `SIGINT`/`SIGTERM` the server shuts down in stages under one 25 s deadline:
   1. Stop accepting HTTP.
   2. Close lobby sockets.
@@ -171,7 +174,8 @@ flowchart LR
 - **Backend:** Go 1.27, standard library `net/http` routing, [gorilla/websocket](https://github.com/gorilla/websocket), [pgx v5](https://github.com/jackc/pgx), [Goose](https://github.com/pressly/goose)
 - **Database:** PostgreSQL (PL/pgSQL functions, triggers, JSONB, window functions, `LISTEN/NOTIFY`)
 - **Frontend:** plain HTML, CSS and JavaScript, [xterm.js](https://xtermjs.org/)
-- **Testing:** Go `testing`, `-race`, [goleak](https://github.com/uber-go/goleak)
+- **Testing:** Go `testing`, `-race`, [goleak](https://github.com/uber-go/goleak), staticcheck, gosec, govulncheck
+- **Infrastructure:** Docker, GitHub Actions, AWS (EC2, RDS, ECR, Cognito, Lambda, CloudFormation), Caddy
 
 ## Project layout
 
@@ -186,6 +190,8 @@ internal/logging/    JSON slog setup
 internal/testutil/   test database helper, known-bug marker
 test/integration/    end-to-end tests against real servers and Postgres
 web/                 browser client (login, lobby, game screen)
+infra/aws.yaml       CloudFormation template for the live server
+.github/workflows/   CI and deployment
 ```
 
 ## Running locally
@@ -301,7 +307,12 @@ Other notes:
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/users` | Create or log in a player by name; sets the session cookie |
+| `GET` | `/api/auth/login` | Start a Cognito login (redirect) |
+| `GET` | `/api/auth/callback` | Where Cognito returns to; sets the session cookie |
+| `POST` | `/api/auth/guest` | Create a guest; sets the session cookie |
+| `POST` | `/api/auth/logout` | End the session |
+| `GET` | `/api/auth/me` | Who is logged in. An empty `player_id` means no name yet |
+| `POST` | `/api/users` | Pick a name after the first login |
 | `GET` | `/api/users/me` | Profile and lifetime stats |
 | `GET` | `/api/users/me/achievements` | Achievement progress |
 | `GET` | `/api/users/me/leaderboard` | Leaderboard page containing the current player |
@@ -314,7 +325,14 @@ Other notes:
 
 ## Roadmap
 
-- Authentication with Amazon Cognito, replacing the name-only login and unsigned session cookie
+- Performance tests for saving sessions and finished games
+- Announcements for global achievements written by Claude
+- An offline page for when the server is down
+- Turn a guest into a full account, delete an account, change a name
 - More than one server on AWS
 
 The full working list is in [CLAUDE.md](CLAUDE.md#roadmap).
+
+## License
+
+[MIT](LICENSE)
