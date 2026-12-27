@@ -16,6 +16,7 @@ Work in progress. What exists today:
 - Persistence in PostgreSQL, with the schema applied automatically at startup.
 - Unit, database and end-to-end integration tests.
 - A Docker image, and a Compose file that runs one or two servers with PostgreSQL locally.
+- CI on every pull request. Each merge to `main` that passes publishes the image to `ghcr.io/ddraganov95/unnamed-game`, tagged `latest` and with the commit SHA.
 
 Not done yet:
 
