@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"unnamed-game/internal/game"
+
+	"github.com/gorilla/websocket"
 )
 
 const defaultWait = 5 * time.Second
@@ -66,6 +69,57 @@ func TestWebSocketStreamsFramesAndAppliesInput(t *testing.T) {
 		return
 	}
 	t.Skip("spawn point boxed in on all four sides")
+}
+
+// countingConn counts the bytes read from the network.
+type countingConn struct {
+	net.Conn
+	read int
+}
+
+func (c *countingConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.read += n
+	return n, err
+}
+
+// Frames are large and repetitive, and outgoing traffic costs money, so they
+// must be compressed for clients that support it, as browsers do.
+func TestWebSocketFramesAreCompressed(t *testing.T) {
+	env := newTestEnv(t)
+	c := env.newClient("alice")
+	c.createGame()
+
+	var wire *countingConn
+	d := websocket.Dialer{
+		Jar:               c.http.Jar,
+		HandshakeTimeout:  defaultWait,
+		EnableCompression: true,
+		NetDial: func(network, addr string) (net.Conn, error) {
+			conn, err := net.Dial(network, addr)
+			wire = &countingConn{Conn: conn}
+			return wire, err
+		},
+	}
+	conn, _, err := d.Dial("ws"+strings.TrimPrefix(env.ts.URL, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(defaultWait))
+
+	wire.read = 0 // leave out the handshake
+	frameBytes := 0
+	for range 20 {
+		_, frame, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		frameBytes += len(frame)
+	}
+	if wire.read > frameBytes/5 {
+		t.Fatalf("%d bytes of frames took %d bytes on the network, want at most a fifth", frameBytes, wire.read)
+	}
 }
 
 func TestCopyGameIdMessage(t *testing.T) {
