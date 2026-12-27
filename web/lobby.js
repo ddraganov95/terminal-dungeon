@@ -142,21 +142,17 @@ async function fetchOK(url) {
 
 // fetchCached returns what game.js saved after the last game, or asks the server.
 async function fetchCached(key, url) {
-    let data = getCachedJSON(key);
+    let data = null;
+    try {
+        data = JSON.parse(localStorage.getItem(key));
+    } catch (e) {
+        console.warn(`Ignoring broken ${key} in local storage:`, e);
+    }
     if (!data) {
         data = await (await fetchOK(url)).json();
         localStorage.setItem(key, JSON.stringify(data));
     }
     return data;
-}
-
-function getCachedJSON(key) {
-    try {
-        return JSON.parse(localStorage.getItem(key));
-    } catch (e) {
-        localStorage.removeItem(key);
-        return null;
-    }
 }
 
 // ==========================================
@@ -233,7 +229,6 @@ async function loadLeaderboard(url) {
         const me = data.CurrentUser;
         if (me?.Rank) {
             currentUserId = me.UserID;
-            updateUserStatsCache(me);
             byId('leaderboard-my-tbody').innerHTML = `<tr style="cursor: pointer;" title="Click to jump to your page">${leaderboardCells(me)}</tr>`;
         } else if (me) {
             byId('leaderboard-my-tbody').innerHTML = `<tr><td colspan="3" style="text-align: center;">Guests are not ranked.</td></tr>`;
@@ -255,15 +250,6 @@ function leaderboardCells(user) {
 
 function escapeHtml(str) {
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-function updateUserStatsCache(currentUser) {
-    const stats = getCachedJSON('user_stats') ?? {};
-    stats.rank = currentUser.Rank;
-    stats.highest_score = currentUser.HighestScore;
-    const playerId = localStorage.getItem('player_id');
-    if (playerId) stats.player_id = playerId;
-    localStorage.setItem('user_stats', JSON.stringify(stats));
 }
 
 // ==========================================
