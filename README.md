@@ -13,14 +13,11 @@ The Go server owns all game state. It simulates each game in its own goroutines,
 Work in progress. What exists today:
 
 - The game server, the game itself and the browser client (login, lobby, game screen).
+- Accounts with Amazon Cognito (email or Google), and one-click guests.
 - Persistence in PostgreSQL, with numbered schema migrations.
 - Unit, database and end-to-end integration tests.
 - A Docker image, and a Compose file that runs one or two servers with PostgreSQL locally.
 - CI on every pull request. Each merge to `main` that passes publishes the image to a private Amazon ECR registry, tagged `latest` and with the commit SHA.
-
-Not done yet:
-
-- **Authentication.** "Logging in" currently means picking a player name. The server sets a cookie holding the user ID and player name, and the cookie is not signed. Real authentication is planned with Amazon Cognito.
 
 ## Gameplay
 
@@ -127,6 +124,14 @@ flowchart LR
 - **Request/reply events.** Connecting a player is sent to the loop as an event with a reply channel. The loop then makes the authoritative capacity check, which avoids races between two players joining at the same moment.
 - **Reconnects.** Each WebSocket gets a connection ID. After a page refresh, the old socket closing can't disconnect the new session.
 
+### Login
+
+- **Accounts.** Amazon Cognito holds emails and passwords and serves the login pages; the game never sees either. The server runs the OAuth authorization code flow with PKCE, reads the Cognito user ID from the answer and drops the tokens. That ID is the player's `user_id`.
+- **One account per email.** A small Lambda function (`AccountLinker` in `infra/aws.yaml`) links a Google login to the account with the same verified email. Cognito always fails the login that creates the link, so the server repeats it once.
+- **Sessions.** The cookie holds a random token. PostgreSQL stores only its hash, so any instance can check it and a leaked table can't be used to log in. Sessions last 7 days.
+- **Names.** Picked once, after the first login. They are unique regardless of case.
+- **Guests.** One click creates `Guest-48213`. Guests are not ranked, and are deleted about a week later.
+
 ### Achievement engine
 
 - Achievements are data, not code. Each one is a row whose JSONB requirements look like `{"group_id": 1, "req_type": "kill:goblin", "target_value": 10}`.
@@ -200,6 +205,7 @@ web/                 browser client (login, lobby, game screen)
    | `DB_SSLMODE` | `disable` | |
    | `HOST` | `localhost` | Host this instance advertises for its games (used for cross-instance redirects) |
    | `PORT` | `8080` | HTTP port |
+   | `COGNITO_DOMAIN`, `COGNITO_ISSUER`, `COGNITO_CLIENT_ID` | | Outputs of the AWS stack. Without them only guests can play |
    | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
 3. Create the schema and the seed achievements. Run this again after pulling new migrations:
@@ -214,11 +220,11 @@ web/                 browser client (login, lobby, game screen)
    go run ./cmd/server
    ```
 
-5. Open http://localhost:8080, pick a name and start a game.
+5. Open http://localhost:8080 and play as a guest, or log in if Cognito is configured. Cognito accepts `localhost` only on port 8080.
 
 ## Running with Docker
 
-Needs only Docker with Compose. PostgreSQL 16 runs in its own container with its own volume. If `.env` sets `DB_PASSWORD`, that password is used; the other `.env` values are not.
+Needs only Docker with Compose. PostgreSQL 16 runs in its own container with its own volume. `DB_PASSWORD` and `COGNITO_*` are used if `.env` sets them; the other `.env` values are not.
 
 ```sh
 docker compose up --build                    # one server: http://localhost:8080
@@ -248,7 +254,7 @@ Known issue: after the redirect to the other server, the player lands back in th
 
 The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, with Caddy in front for HTTPS and PostgreSQL on Amazon RDS.
 
-- `infra/aws.yaml` is the CloudFormation template: server, fixed IP, firewall, database and permissions.
+- `infra/aws.yaml` is the CloudFormation template: server, fixed IP, firewall, database, accounts and permissions.
 - `compose.prod.yaml` is what runs on the server.
 - Each merge to `main` that passes CI publishes the image and deploys it. A deploy ends running games and interrupts the site for a few seconds. It applies database migrations first; if one fails, the old version keeps running.
 - RDS holds all the data, is reachable only from the server, and keeps 1 day of automatic backups (the AWS Free plan refuses 7), so take a manual snapshot before risky changes. The server holds none, so it can be replaced; re-run the last deploy job afterwards.
@@ -260,7 +266,7 @@ aws cloudformation deploy --stack-name terminal-dungeon --template-file infra/aw
   --capabilities CAPABILITY_IAM --region eu-north-1 --profile dungeon
 ```
 
-The top of the template lists what has to exist first. GitHub needs the secrets `AWS_ROLE_ARN` (push images) and `AWS_DEPLOY_ROLE_ARN` (deploy).
+Google sign-in needs `--parameter-overrides GoogleClientId=... GoogleClientSecret=...` once; later updates keep the values. The top of the template lists what has to exist first. GitHub needs the secrets `AWS_ROLE_ARN` (push images) and `AWS_DEPLOY_ROLE_ARN` (deploy).
 
 ## Tests
 

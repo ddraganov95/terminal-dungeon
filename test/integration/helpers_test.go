@@ -10,7 +10,6 @@ package integration
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -43,6 +42,7 @@ type node struct {
 	t   *testing.T
 	srv *server.Server
 	ts  *httptest.Server
+	db  *db.Database
 }
 
 // startNode starts one game server on the shared test database.
@@ -67,7 +67,7 @@ func startNode(t *testing.T, d *db.Database) *node {
 		ts.Close()
 		cancel()
 	})
-	return &node{t: t, srv: srv, ts: ts}
+	return &node{t: t, srv: srv, ts: ts, db: d}
 }
 
 type player struct {
@@ -80,10 +80,9 @@ func (n *node) login(name string) *player {
 	n.t.Helper()
 	jar, _ := cookiejar.New(nil)
 	p := &player{n: n, name: name, http: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
-	resp := p.post("/api/users", fmt.Sprintf(`{"player_id":%q}`, name))
-	if resp.StatusCode != http.StatusOK {
-		n.t.Fatalf("login %s: %d", name, resp.StatusCode)
-	}
+	_, token := pgtest.Login(n.t, n.db, name)
+	u, _ := url.Parse(n.ts.URL)
+	jar.SetCookies(u, []*http.Cookie{{Name: "player_session", Value: token, Path: "/"}})
 	return p
 }
 

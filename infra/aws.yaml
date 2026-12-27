@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Terminal Dungeon - one game server and its database
+Description: Terminal Dungeon - one game server, its database and its logins
 
 # Create or update (see README "Deployment"):
 #   aws cloudformation deploy --stack-name terminal-dungeon --template-file infra/aws.yaml \
@@ -20,6 +20,26 @@ Parameters:
     Type: AWS::EC2::Image::Id
     Default: ami-0a925b514f77b3e1e
     Description: Amazon Linux 2023, x86_64, eu-north-1
+  Domain:
+    Type: String
+    Default: terminal-dungeon.duckdns.org
+    Description: The address of the live site
+  LoginPrefix:
+    Type: String
+    Default: terminal-dungeon
+    Description: The login pages are at <this>.auth.<region>.amazoncognito.com; must be unused in the region
+  # From the Google Cloud console. Later updates keep the values without passing
+  # them again. Google sign-in is off while the ID is empty.
+  GoogleClientId:
+    Type: String
+    Default: ""
+  GoogleClientSecret:
+    Type: String
+    Default: ""
+    NoEcho: true
+
+Conditions:
+  HasGoogle: !Not [!Equals [!Ref GoogleClientId, ""]]
 
 Resources:
   WebOnly:
@@ -61,6 +81,251 @@ Resources:
       MultiAZ: false
       BackupRetentionPeriod: 1 # days; the AWS Free plan refuses 7
       DeletionProtection: true
+
+  # Holds every account: emails, passwords and links to Google. users.user_id in
+  # the database is the ID of an account here, so a new pool would orphan all
+  # players.
+  Users:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: terminal-dungeon
+      UserPoolTier: ESSENTIALS # free up to 10,000 active users a month
+      DeletionProtection: ACTIVE
+      UsernameAttributes: [email]
+      UsernameConfiguration: {CaseSensitive: false}
+      AutoVerifiedAttributes: [email]
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{Name: verified_email, Priority: 1}]
+      Policies:
+        PasswordPolicy: {MinimumLength: 10, RequireLowercase: true, RequireNumbers: true}
+      LambdaConfig:
+        PreSignUp: !GetAtt AccountLinker.Arn
+
+  LoginPages:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref Users
+      Domain: !Ref LoginPrefix
+      ManagedLoginVersion: 2
+
+  # The colours of web/style.css. Cognito can't change the font, so the title is
+  # an image: an SVG with the text TERMINAL DUNGEON.
+  LoginPagesStyle:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref Users
+      ClientId: !Ref GameClient
+      Assets:
+        - Category: FORM_LOGO
+          ColorMode: DARK
+          Extension: SVG
+          Bytes: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgNjAiIHdpZHRoPSIyNDAiIGhlaWdodD0iNjAiPjx0ZXh0IHg9IjEyMCIgeT0iMzciIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtZmFtaWx5PSInQ291cmllciBOZXcnLCBDb3VyaWVyLCBtb25vc3BhY2UiIGZvbnQtc2l6ZT0iMjAiIGZvbnQtd2VpZ2h0PSJib2xkIiBsZXR0ZXItc3BhY2luZz0iMS41IiBmaWxsPSIjZmZmZmZmIj5URVJNSU5BTCBEVU5HRU9OPC90ZXh0Pjwvc3ZnPg==
+      Settings:
+        categories:
+          global: {colorSchemeMode: DARK}
+        components:
+          pageBackground:
+            image: {enabled: false}
+            darkMode: {color: "0b0f19ff"}
+          form:
+            borderRadius: 8
+            logo: {enabled: true, location: CENTER, position: TOP, formInclusion: IN}
+            darkMode: {backgroundColor: "121826ff", borderColor: "1f2937ff"}
+          pageText:
+            darkMode: {headingColor: "ffffffff", bodyColor: "f3f4f6ff", descriptionColor: "9ca3afff"}
+          primaryButton:
+            darkMode:
+              defaults: {backgroundColor: "1f2937ff", textColor: "f3f4f6ff"}
+              hover: {backgroundColor: "374151ff", textColor: "f3f4f6ff"}
+              active: {backgroundColor: "374151ff", textColor: "60a5faff"}
+              disabled: {backgroundColor: "121826ff", borderColor: "1f2937ff"}
+          secondaryButton:
+            darkMode:
+              defaults: {backgroundColor: "1f2937ff", borderColor: "4b5563ff", textColor: "f3f4f6ff"}
+              hover: {backgroundColor: "374151ff", borderColor: "60a5faff", textColor: "f3f4f6ff"}
+              active: {backgroundColor: "374151ff", borderColor: "60a5faff", textColor: "60a5faff"}
+          idpButton:
+            standard:
+              darkMode:
+                defaults: {backgroundColor: "1f2937ff", borderColor: "4b5563ff", textColor: "f3f4f6ff"}
+                hover: {backgroundColor: "374151ff", borderColor: "60a5faff", textColor: "f3f4f6ff"}
+                active: {backgroundColor: "374151ff", borderColor: "60a5faff", textColor: "60a5faff"}
+          alert:
+            borderRadius: 4
+            darkMode:
+              error: {backgroundColor: "121826ff", borderColor: "ef4444ff"}
+        componentClasses:
+          # The game uses 4. Cognito's thicker outline makes a button look sharper.
+          buttons: {borderRadius: 5}
+          input:
+            borderRadius: 4
+            darkMode:
+              defaults: {backgroundColor: "0b0f19ff", borderColor: "374151ff"}
+              placeholderColor: "9ca3afff"
+          inputLabel:
+            darkMode: {textColor: "9ca3afff"}
+          inputDescription:
+            darkMode: {textColor: "9ca3afff"}
+          focusState:
+            darkMode: {borderColor: "60a5faff"}
+          divider:
+            darkMode: {borderColor: "1f2937ff"}
+          link:
+            darkMode:
+              defaults: {textColor: "60a5faff"}
+              hover: {textColor: "f3f4f6ff"}
+
+  # No client secret: the game uses PKCE, so there is nothing to keep safe.
+  GameClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Users
+      ClientName: game
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      SupportedIdentityProviders:
+        - COGNITO
+        - !If [HasGoogle, !Ref GoogleLogin, !Ref AWS::NoValue]
+      CallbackURLs:
+        - !Sub https://${Domain}/api/auth/callback
+        - http://localhost:8080/api/auth/callback
+      LogoutURLs:
+        - !Sub https://${Domain}/
+        - http://localhost:8080/
+
+  GoogleLogin:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Condition: HasGoogle
+    Properties:
+      UserPoolId: !Ref Users
+      ProviderName: Google # AccountLinker and internal/server/auth.go use this name
+      ProviderType: Google
+      ProviderDetails:
+        client_id: !Ref GoogleClientId
+        client_secret: !Ref GoogleClientSecret
+        authorize_scopes: openid email
+      AttributeMapping: {email: email, email_verified: email_verified}
+
+  # Makes a password login and a Google login with the same email one account.
+  # Cognito calls it before it creates any account.
+  AccountLinker:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt AccountLinkerRole.Arn
+      # Cognito gives up after 5 seconds. More memory also means more CPU.
+      Timeout: 5
+      MemorySize: 512
+      Code:
+        ZipFile: |
+          import secrets
+
+          import boto3
+
+          cognito = boto3.client("cognito-idp")
+
+
+          def handler(event, context):
+              if event["triggerSource"] != "PreSignUp_ExternalProvider":
+                  return event  # a normal sign-up, or the account created below
+
+              pool = event["userPoolId"]
+              attributes = event["request"]["userAttributes"]
+              # Linking an unverified address would hand over someone else's account.
+              if attributes.get("email_verified", "").lower() != "true":
+                  raise Exception("EMAIL_NOT_VERIFIED")
+              google_id = event["userName"].split("_", 1)[1]  # Google_<id>
+
+              cognito.admin_link_provider_for_user(
+                  UserPoolId=pool,
+                  DestinationUser={
+                      "ProviderName": "Cognito",
+                      "ProviderAttributeValue": main_account(pool, attributes["email"]),
+                  },
+                  SourceUser={
+                      "ProviderName": "Google",
+                      "ProviderAttributeName": "Cognito_Subject",
+                      "ProviderAttributeValue": google_id,
+                  },
+              )
+              # Stops Cognito from also creating a second, Google-only account. The
+              # game sees this error and repeats the login, which then works.
+              raise Exception("ACCOUNT_LINKED")
+
+
+          def main_account(pool, email):
+              try:
+                  user = cognito.admin_get_user(UserPoolId=pool, Username=email)
+                  verified = {a["Name"]: a["Value"] for a in user["UserAttributes"]}.get("email_verified")
+                  if verified == "true":
+                      return user["Username"]
+                  # Someone signed up with this address but never proved it is theirs.
+                  cognito.admin_delete_user(UserPoolId=pool, Username=user["Username"])
+              except cognito.exceptions.UserNotFoundException:
+                  pass
+
+              user = cognito.admin_create_user(
+                  UserPoolId=pool,
+                  Username=email,
+                  MessageAction="SUPPRESS",
+                  UserAttributes=[
+                      {"Name": "email", "Value": email},
+                      {"Name": "email_verified", "Value": "true"},
+                  ],
+              )["User"]
+              # Nobody knows this password. "Forgot password" sets a real one.
+              cognito.admin_set_user_password(
+                  UserPoolId=pool,
+                  Username=user["Username"],
+                  Password=secrets.token_urlsafe(32) + "a1",
+                  Permanent=True,
+              )
+              return user["Username"]
+
+  AccountLinkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  # Separate from the role, which must exist before the user pool does.
+  AccountLinkerAccess:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: link-accounts
+      Roles: [!Ref AccountLinkerRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - cognito-idp:AdminCreateUser
+              - cognito-idp:AdminDeleteUser
+              - cognito-idp:AdminGetUser
+              - cognito-idp:AdminLinkProviderForUser
+              - cognito-idp:AdminSetUserPassword
+            Resource: !GetAtt Users.Arn
+
+  AccountLinkerPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AccountLinker
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt Users.Arn
 
   ServerRole:
     Type: AWS::IAM::Role
@@ -177,6 +442,9 @@ Resources:
                   export DB_HOST=${Database.Endpoint.Address}
                   DB_PASSWORD=$(aws ssm get-parameter --region ${AWS::Region} --name /terminal-dungeon/db-password --with-decryption --query Parameter.Value --output text)
                   export DB_PASSWORD
+                  export COGNITO_DOMAIN=https://${LoginPages}.auth.${AWS::Region}.amazoncognito.com
+                  export COGNITO_ISSUER=${Users.ProviderURL}
+                  export COGNITO_CLIENT_ID=${GameClient}
                   aws ecr get-login-password --region ${AWS::Region} | docker login -u AWS --password-stdin $registry
                 - |
                   curl -fsS -o compose.new.yaml https://raw.githubusercontent.com/ddraganov95/unnamed-game/{{ sha }}/compose.prod.yaml
@@ -219,5 +487,9 @@ Resources:
                 Resource: "*"
 
 Outputs:
+  # The Cognito values go into .env to try the login locally.
   PublicIp: {Value: !Ref Address}
   DeployRoleArn: {Value: !GetAtt DeployRole.Arn}
+  CognitoDomain: {Value: !Sub "https://${LoginPages}.auth.${AWS::Region}.amazoncognito.com"}
+  CognitoIssuer: {Value: !GetAtt Users.ProviderURL}
+  CognitoClientId: {Value: !Ref GameClient}

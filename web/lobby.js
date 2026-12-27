@@ -17,6 +17,8 @@ async function verifySessionAndRoute() {
         if (response.status === 401 || response.status === 403) {
             // Cookie missing or expired -> Force instant redirect to login
             window.location.href = "/";
+        } else if (response.ok && !(await response.json()).player_id) {
+            window.location.href = "/name.html"; // first login
         } else if (response.status >= 500) {
             window.location.href = "/offline.html";
         }
@@ -34,6 +36,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnStart = document.getElementById('btn-start');
     const btnJoin = document.getElementById('btn-join');
     const btnSendChat = document.getElementById('btn-send-chat');
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+        try {
+            const res = await fetch('/api/auth/logout', { method: 'POST' });
+            // 401: the session is already gone
+            if (!res.ok && res.status !== 401) throw new Error(await res.text());
+            window.location.href = res.ok ? (await res.json()).redirect : '/';
+        } catch (err) {
+            console.error('Logout failed:', err);
+            errorLabel.textContent = 'Could not log out. Please try again.';
+        }
+    });
 
     // State Tracking
     let profileLoaded = false;
@@ -363,12 +377,15 @@ function renderLeaderboardPayload(data) {
     if (btnPrev) btnPrev.disabled = !data.PreviousPageAvailable;
     if (btnNext) btnNext.disabled = !data.NextPageAvailable;
 
-    if (data.CurrentUser) {
+    const isGuest = data.CurrentUser && !data.CurrentUser.Rank;
+    if (data.CurrentUser && !isGuest) {
         cachedCurrentUser = data.CurrentUser;
         updateUserStatsCache(data.CurrentUser);
     }
 
-    if (myTbody && cachedCurrentUser) {
+    if (myTbody && isGuest) {
+        myTbody.innerHTML = `<tr><td colspan="3" style="text-align: center;">Guests are not ranked.</td></tr>`;
+    } else if (myTbody && cachedCurrentUser) {
         myTbody.innerHTML = `
             <tr style="cursor: pointer;" title="Click to jump to your page">
                 <td>#${cachedCurrentUser.Rank}</td>

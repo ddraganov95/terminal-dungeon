@@ -2,18 +2,20 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Terminal Dungeon - Identify</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Terminal Dungeon</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <div class="card">
-        <h2>IDENTIFY YOURSELF</h2>
-        <div class="form-group">
-            <label for="username">Adventurer</label>
-            <input type="text" id="username" maxlength="20" placeholder="Your in game name (max 20 chars)" autocomplete="off" autofocus>
+        <h2>TERMINAL DUNGEON</h2>
+        <div id="error-label"></div>
+        <div class="login-actions">
+            <button id="btn-login" type="button">Log in or sign up</button>
+            <button id="btn-guest" type="button">Play as guest</button>
         </div>
-        <button id="submit-btn">Continue</button>
+        <p class="login-note">Guests can play everything, but aren't on the leaderboard and are deleted after about a week.</p>
     </div>
-    <script src="username.js"></script>
+    <script src="login.js"></script>
 </body>
 </html>

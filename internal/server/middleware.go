@@ -42,7 +42,7 @@ func (s *Server) withRequestLogging(next http.Handler) http.Handler {
 		// handler blocks for the whole session, so logging here would report
 		// the session length as the request duration.
 		if !rec.hijacked {
-			logRequest(r, rec.status, time.Since(start), "request")
+			logRequest(r, rec.userID, rec.status, time.Since(start), "request")
 		}
 	})
 }
@@ -56,6 +56,7 @@ type statusRecorder struct {
 	status   int
 	written  bool
 	hijacked bool
+	userID   string // set by sessionUser, for the log line
 }
 
 func (rec *statusRecorder) WriteHeader(code int) {
@@ -93,12 +94,12 @@ func (rec *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if err == nil {
 		rec.hijacked = true
 		rec.status = http.StatusSwitchingProtocols
-		logRequest(rec.req, rec.status, time.Since(rec.start), "websocket upgraded")
+		logRequest(rec.req, rec.userID, rec.status, time.Since(rec.start), "websocket upgraded")
 	}
 	return conn, rw, err
 }
 
-func logRequest(r *http.Request, status int, duration time.Duration, msg string) {
+func logRequest(r *http.Request, userID string, status int, duration time.Duration, msg string) {
 	attrs := []any{
 		"request_id", requestIDOf(r.Context()),
 		"method", r.Method,
@@ -110,7 +111,7 @@ func logRequest(r *http.Request, status int, duration time.Duration, msg string)
 	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
 		attrs = append(attrs, "forwarded_for", fwd)
 	}
-	if userID, _, err := parseSessionCookie(r); err == nil {
+	if userID != "" {
 		attrs = append(attrs, "user_id", userID)
 	}
 	slog.Default().Log(r.Context(), requestLevel(r, status), msg, attrs...)

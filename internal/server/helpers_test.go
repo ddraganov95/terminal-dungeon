@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -104,20 +103,27 @@ type client struct {
 	userID   uuid.UUID
 }
 
+// newClient is a browser logged in as playerID, who is created if missing.
 func (e *testEnv) newClient(playerID string) *client {
 	e.t.Helper()
-	jar, _ := cookiejar.New(nil)
-	c := &client{env: e, http: &http.Client{Jar: jar, Timeout: 10 * time.Second}, playerID: playerID}
-	resp := c.do("POST", "/api/users", fmt.Sprintf(`{"player_id":%q}`, playerID))
-	if resp.StatusCode != http.StatusOK {
-		e.t.Fatalf("create user %s: status %d", playerID, resp.StatusCode)
-	}
-	for _, ck := range jar.Cookies(mustURL(e.ts.URL)) {
-		if ck.Name == "player_session" {
-			c.userID = uuid.MustParse(strings.SplitN(ck.Value, ":", 2)[0])
-		}
-	}
+	userID, token := pgtest.Login(e.t, e.db, playerID)
+	c := e.newBrowser(token)
+	c.playerID, c.userID = playerID, userID
 	return c
+}
+
+// newBrowser has only the given session cookie, or none if token is empty. It
+// does not follow redirects.
+func (e *testEnv) newBrowser(token string) *client {
+	e.t.Helper()
+	jar, _ := cookiejar.New(nil)
+	if token != "" {
+		jar.SetCookies(mustURL(e.ts.URL), []*http.Cookie{{Name: sessionCookie, Value: token, Path: "/"}})
+	}
+	return &client{env: e, http: &http.Client{
+		Jar: jar, Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 func (c *client) do(method, path, body string) *http.Response {

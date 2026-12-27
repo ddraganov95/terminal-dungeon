@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 	"uuid"
@@ -10,6 +11,7 @@ import (
 	"unnamed-game/internal/game"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type UserRef struct {
@@ -38,21 +40,22 @@ type UserStats struct {
 	HighestScoreAchievedAt time.Time `db:"highest_score_achieved_at" json:"highest_score_achieved_at"`
 }
 
-func (db *Database) UpsertUser(ctx context.Context, playerID string) (*UserRef, error) {
-	const query = `
-	INSERT INTO users(player_id)
-	VALUES ($1)
-	ON CONFLICT (player_id) DO UPDATE
-	SET last_login = CURRENT_TIMESTAMP
-	RETURNING user_id, player_id;
-	`
+const uniqueViolation = "23505" // Postgres error code
 
-	var ref UserRef
-	err := db.pool.QueryRow(ctx, query, playerID).Scan(&ref.UserID, &ref.PlayerID)
-	if err != nil {
-		return nil, err
+var ErrNameTaken = errors.New("player name is taken")
+
+// CreateUser creates the player once they have picked a name. userID is their
+// Cognito user ID.
+func (db *Database) CreateUser(ctx context.Context, userID uuid.UUID, playerID string) error {
+	_, err := db.pool.Exec(ctx, "INSERT INTO users(user_id, player_id) VALUES ($1, $2)", userID, playerID)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
+		return ErrNameTaken
 	}
-	return &ref, nil
+	if err != nil {
+		return fmt.Errorf("failed to create user: %w", err)
+	}
+	return nil
 }
 func (db *Database) UpdatePlayerAfterDisconnect(
 	ctx context.Context,

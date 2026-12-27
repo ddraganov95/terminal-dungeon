@@ -62,6 +62,10 @@ type Server struct {
 type ServerConfig struct {
 	Host string `json:"host"`
 	Port string `json:"port"`
+	// Without these only guests can play.
+	CognitoDomain   string // the login pages, https://...amazoncognito.com
+	CognitoIssuer   string
+	CognitoClientID string
 }
 type GameWSConnection struct {
 	Ctx      context.Context
@@ -116,6 +120,10 @@ func NewConfig() ServerConfig {
 	return ServerConfig{
 		Host: db.GetEnv("HOST", "localhost"),
 		Port: db.GetEnv("PORT", "8080"),
+
+		CognitoDomain:   db.GetEnv("COGNITO_DOMAIN", ""),
+		CognitoIssuer:   db.GetEnv("COGNITO_ISSUER", ""),
+		CognitoClientID: db.GetEnv("COGNITO_CLIENT_ID", ""),
 	}
 }
 func NewServer(ctx context.Context) (*Server, error) {
@@ -152,9 +160,6 @@ func NewServerWithDB(ctx context.Context, database *db.Database, config ServerCo
 		Upgrader: websocket.Upgrader{
 			// Frames shrink about 25 times, and AWS bills outgoing traffic.
 			EnableCompression: true,
-			CheckOrigin: func(r *http.Request) bool {
-				return true
-			},
 		},
 		activeConns:    make(map[string]*GameWSConnection),
 		activeGames:    make(map[uuid.UUID]*game.Game),
@@ -181,18 +186,29 @@ func NewServerWithDB(ctx context.Context, database *db.Database, config ServerCo
 
 // RegisterRoutes mounts every API, websocket and static-file route on Mux.
 func (srv *Server) RegisterRoutes(webDir string) {
+	srv.Mux.HandleFunc("GET /api/auth/login", srv.HandleLogin)
+	srv.Mux.HandleFunc("GET "+callbackPath, srv.HandleLoginCallback)
+	srv.Mux.HandleFunc("POST /api/auth/guest", srv.HandleGuestLogin)
+	srv.Mux.HandleFunc("POST /api/auth/logout", srv.HandleLogout)
+	srv.Mux.HandleFunc("GET /api/auth/me", srv.HandleAuthMe)
 	srv.Mux.HandleFunc("POST /api/users", srv.HandleCreateUser)
-	srv.Mux.HandleFunc("GET /api/users/me", srv.HandleGetSelf)
-	srv.Mux.HandleFunc("GET /api/users/me/achievements", srv.HandleGetSelfAchievements)
-	srv.Mux.HandleFunc("GET /api/users/me/leaderboard", srv.HandleGetSelfLeaderboard)
-	srv.Mux.HandleFunc("GET /api/users/me/config", srv.HandleGetSelfConfig)
-	srv.Mux.HandleFunc("PUT /api/users/me/config", srv.HandleUpdateSelfConfig)
-	srv.Mux.HandleFunc("POST /api/games", srv.HandleCreateGame)
-	srv.Mux.HandleFunc("POST /api/games/{id}/join", srv.HandleJoinGame)
+	srv.Mux.HandleFunc("GET /api/users/me", srv.requirePlayer(srv.HandleGetSelf))
+	srv.Mux.HandleFunc("GET /api/users/me/achievements", srv.requirePlayer(srv.HandleGetSelfAchievements))
+	srv.Mux.HandleFunc("GET /api/users/me/leaderboard", srv.requirePlayer(srv.HandleGetSelfLeaderboard))
+	srv.Mux.HandleFunc("GET /api/users/me/config", srv.requirePlayer(srv.HandleGetSelfConfig))
+	srv.Mux.HandleFunc("PUT /api/users/me/config", srv.requirePlayer(srv.HandleUpdateSelfConfig))
+	srv.Mux.HandleFunc("POST /api/games", srv.requirePlayer(srv.HandleCreateGame))
+	srv.Mux.HandleFunc("POST /api/games/{id}/join", srv.requirePlayer(srv.HandleJoinGame))
 	srv.Mux.HandleFunc("GET /api/leaderboard", srv.HandleLeaderboard)
-	srv.Mux.HandleFunc("/ws", srv.HandleWebSocket)
-	srv.Mux.HandleFunc("/ws/global-chat", srv.HandleLobbyChatWS)
-	srv.Mux.Handle("/", http.FileServer(http.Dir(webDir)))
+	srv.Mux.HandleFunc("/ws", srv.requirePlayer(srv.HandleWebSocket))
+	srv.Mux.HandleFunc("/ws/global-chat", srv.requirePlayer(srv.HandleLobbyChatWS))
+	files := http.FileServer(http.Dir(webDir))
+	srv.Mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Browsers must ask whether a file changed (a 304 if not). Otherwise they
+		// can combine a new page with an old script after a deploy.
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	})
 }
 
 func (server *Server) FindGameById(gameId uuid.UUID) (*game.Game, bool) {
@@ -243,11 +259,7 @@ func (server *Server) buildServerHost() string {
 	return fmt.Sprintf("%s:%s", server.serverConfig.Host, server.serverConfig.Port)
 }
 func (server *Server) BuildGamePageURL(r *http.Request, host string, gameID uuid.UUID) string {
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	return fmt.Sprintf("%s://%s/game.html?gameId=%s", scheme, host, gameID.String())
+	return fmt.Sprintf("%s://%s/game.html?gameId=%s", requestScheme(r), host, gameID.String())
 }
 
 // shutdown runs the stages in dependency order under one deadline: stop

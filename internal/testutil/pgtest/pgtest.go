@@ -14,12 +14,14 @@ package pgtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
 	"unnamed-game/internal/db"
 
@@ -139,8 +141,27 @@ func Open(t testing.TB) *db.Database {
 func Reset(t testing.TB, database *db.Database) {
 	t.Helper()
 	_, err := database.Pool().Exec(context.Background(),
-		"TRUNCATE users, games, global_chat_messages RESTART IDENTITY CASCADE")
+		"TRUNCATE users, sessions, games, global_chat_messages RESTART IDENTITY CASCADE")
 	if err != nil {
 		t.Fatalf("pgtest: truncate: %v", err)
 	}
+}
+
+// Login returns the user with this name, created if missing, and a session
+// token for the player_session cookie.
+func Login(t testing.TB, database *db.Database, playerID string) (userID uuid.UUID, token string) {
+	t.Helper()
+	ctx := context.Background()
+	err := database.Pool().QueryRow(ctx, "SELECT user_id FROM users WHERE player_id=$1", playerID).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		userID = uuid.New()
+		err = database.CreateUser(ctx, userID, playerID)
+	}
+	if err != nil {
+		t.Fatalf("pgtest: log in %s: %v", playerID, err)
+	}
+	if token, err = database.CreateSession(ctx, userID); err != nil {
+		t.Fatalf("pgtest: log in %s: %v", playerID, err)
+	}
+	return userID, token
 }
