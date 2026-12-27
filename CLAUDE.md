@@ -94,7 +94,7 @@ Before calling a change finished:
 
 Done one part at a time, each with its own plan and PR. Don't start an item unasked. Remove it from the list when it is done.
 
-- Staticcheck linter.
+- Review the staticcheck, gosec and govulncheck findings, then make the CI `analysis` job blocking (it only reports for now).
 - Fix joining a game on another server: `HandleWebSocket` ignores the `game_id` it is sent, so a redirected player has no session there and lands back in the lobby.
 - Goose migrations. The server stops applying the schema at startup. The migrations directory gets its own CLAUDE.md.
 - Authentication with Cognito: login, redirects, session expiry. Replaces the unsigned cookie.
