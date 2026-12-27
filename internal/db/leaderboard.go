@@ -19,44 +19,44 @@ type UserLeaderboardView struct {
 // guest. Guests are not ranked.
 func (db *Database) FetchUserLeaderboard(ctx context.Context, userID uuid.UUID, pageSize int) ([]UserLeaderboardView, error) {
 	const query = `
-WITH ranked_users AS (
-    SELECT 
-        us.user_id,
-        u.player_id, 
-        us.highest_score, 
-        us.highest_score_achieved_at,
-        ROW_NUMBER() OVER (ORDER BY us.highest_score DESC, us.highest_score_achieved_at ASC)::INT AS rank
-    FROM user_stats us join users u on u.user_id = us.user_id
-    WHERE NOT u.is_guest
-),
-target_user AS (
-    SELECT rank FROM ranked_users WHERE user_id = $1
+WITH me AS (
+    SELECT us.highest_score, us.highest_score_achieved_at, us.user_id
+    FROM user_stats us JOIN users u ON u.user_id = us.user_id
+    WHERE us.user_id = $1 AND NOT u.is_guest
 )
-SELECT 
-    r.user_id,
-    r.player_id,
-    r.highest_score,
-    r.rank
-FROM ranked_users r
-WHERE r.rank >= ((COALESCE((SELECT rank FROM target_user), 1) - 1) / $2) * $2 + 1
-ORDER BY r.rank ASC
-LIMIT $2 + 1;
+SELECT count(*)
+FROM user_stats us, me
+WHERE us.highest_score >= me.highest_score
+  AND (us.highest_score > me.highest_score
+       OR (us.highest_score_achieved_at, us.user_id) < (me.highest_score_achieved_at, me.user_id))
+  AND us.user_id NOT IN (SELECT user_id FROM users WHERE is_guest);
 `
 
-	return db.queryLeaderboard(ctx, query, userID, pageSize)
+	var playersAhead int
+	if err := db.pool.QueryRow(ctx, query, userID).Scan(&playersAhead); err != nil {
+		return nil, fmt.Errorf("failed to query leaderboard rank: %w", err)
+	}
+	return db.FetchLeaderboardPage(ctx, playersAhead/pageSize+1, pageSize)
 }
+
+// FetchLeaderboardPage returns one row more than pageSize if there is a next page.
+// It picks the rows from the index alone and only then looks up their names.
 func (db *Database) FetchLeaderboardPage(ctx context.Context, pageNum int, pageSize int) ([]UserLeaderboardView, error) {
 	const query = `
-SELECT 
-    	us.user_id,
-        u.player_id, 
-        us.highest_score, 
-        ROW_NUMBER() OVER (ORDER BY us.highest_score DESC, us.highest_score_achieved_at ASC)::INT AS rank
- FROM user_stats us join users u on u.user_id = us.user_id
- WHERE NOT u.is_guest
-ORDER BY rank ASC
-LIMIT $1 OFFSET $2
-;
+WITH page AS (
+    SELECT user_id, highest_score, highest_score_achieved_at
+    FROM user_stats
+    WHERE user_id NOT IN (SELECT user_id FROM users WHERE is_guest)
+    ORDER BY highest_score DESC, highest_score_achieved_at, user_id
+    LIMIT $1 OFFSET $2
+)
+SELECT
+    p.user_id,
+    u.player_id,
+    p.highest_score,
+    ($2 + ROW_NUMBER() OVER (ORDER BY p.highest_score DESC, p.highest_score_achieved_at, p.user_id))::INT AS rank
+FROM page p JOIN users u ON u.user_id = p.user_id
+ORDER BY rank;
 `
 
 	return db.queryLeaderboard(ctx, query, pageSize+1, (pageNum-1)*pageSize)

@@ -333,9 +333,10 @@ Measured with 100,000 players, 20,000 games and 1 million game events, on Postgr
 | Send a global chat message | 0.8 ms | 0.9 ms | 1,800 |
 | Save a player's session: stats and 5 achievements, one transaction | 1.5 ms | 2.0 ms | 4,100 |
 | Save a finished game: result, stats and 50 events, one transaction | 2.5 ms | 3.1 ms | 1,300 |
-| Leaderboard page | 74 ms | 77 ms | 22 |
+| First leaderboard page | 3.3 ms | 4.1 ms | 620 |
+| Leaderboard page with your own rank | 15 ms | 29 ms | 110 |
 
-The leaderboard is the slow one: it ranks every player on each request.
+These tests found a slow leaderboard: it sorted every player on each request, which took 74 ms for the first page. Now it reads only an index.
 
 ```sh
 # Every database operation, about a minute. Wipes TEST_DB_NAME, like the tests.
