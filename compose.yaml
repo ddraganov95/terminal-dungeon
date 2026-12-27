@@ -1,0 +1,67 @@
+# Local use only. DB_PASSWORD is read from .env when set there; the other .env
+# values are not used.
+#
+#   docker compose up --build                    one server, localhost:8080
+#   docker compose --profile multi up --build    two servers, 8080 and 8081
+
+x-server: &server
+  build: .
+  image: terminal-dungeon
+  # Longer than the server's 25 s shutdown budget, so games are saved.
+  stop_grace_period: 30s
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$$PORT/"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
+x-server-env: &server-env
+  DB_HOST: db
+  DB_USER: dungeon_admin
+  DB_PASSWORD: ${DB_PASSWORD:-local-dev-only}
+  DB_NAME: terminal_dungeon
+  # HOST and PORT form the address sent to browsers in game redirects, so the
+  # published port must equal PORT.
+  HOST: localhost
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dungeon_admin
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-local-dev-only}
+      POSTGRES_DB: terminal_dungeon
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the image's temporary first-start server only listens on a socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dungeon_admin -d terminal_dungeon"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  server1:
+    <<: *server
+    environment:
+      <<: *server-env
+      PORT: "8080"
+    ports: ["8080:8080"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  server2:
+    <<: *server
+    profiles: [multi]
+    environment:
+      <<: *server-env
+      PORT: "8081"
+    ports: ["8081:8081"]
+    # Every server applies the schema at startup, and two doing it at once can
+    # fail, so this one waits for server1.
+    depends_on:
+      server1:
+        condition: service_healthy
+
+volumes:
+  db-data:

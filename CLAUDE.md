@@ -8,6 +8,9 @@ Run from the repo root. Config comes from environment variables or `.env` (see R
 
 ```sh
 go run ./cmd/server                 # serves ./web by a relative path, so run from the root
+docker compose up --build                    # server + Postgres in containers, localhost:8080
+docker compose --profile multi up --build    # two servers (8080, 8081) for routing between instances
+
 go fmt ./...                        # not bare `gofmt`: the one on PATH may predate Go 1.27
 go build ./... && go vet ./...
 go vet -tags "integration faultinject" ./...   # also checks the tagged files
@@ -86,6 +89,19 @@ Before calling a change finished:
 - Work on a topic branch: short and hyphenated, `fix/...` for bug fixes (`graceful-shutdown`, `fix/level-invariants-flake`). Never commit to `main`.
 - Commit messages: imperative subject of at most ~72 characters. The body explains why (symptom, cause, fix) and then lists the changes as bullets. One topic per commit. Good examples: `2855aa7`, `3688f97`.
 - You may push the branch and open a PR: one logical change per PR, and the description says what changed and how it was tested. Never merge, force-push or use `--no-verify`.
+
+## Roadmap
+
+Done one part at a time, each with its own plan and PR. Don't start an item unasked. Remove it from the list when it is done.
+
+- Staticcheck linter.
+- Fix joining a game on another server: `HandleWebSocket` ignores the `game_id` it is sent, so a redirected player has no session there and lands back in the lobby.
+- Goose migrations. The server stops applying the schema at startup. The migrations directory gets its own CLAUDE.md.
+- Authentication with Cognito: login, redirects, session expiry. Replaces the unsigned cookie.
+- Left over from PR #8: blocking DB work and `g.GameChat <-` sends in the game event listener; lobby chat over 70 characters is dropped silently; a player can have sessions on two servers at once.
+- Performance tests for the batch writes after a player disconnects and after a game ends.
+- Claude-written messages for global achievement announcements, using the Claude SDK.
+- AWS: ECS on EC2, load balancer, auto scaling groups. Decide first how players reach the server that runs their game.
 
 ## Gotchas
 
