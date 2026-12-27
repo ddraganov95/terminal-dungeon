@@ -15,11 +15,11 @@ Work in progress. What exists today:
 - The game server, the game itself and the browser client (login, lobby, game screen).
 - Persistence in PostgreSQL, with the schema applied automatically at startup.
 - Unit, database and end-to-end integration tests.
+- A Docker image, and a Compose file that runs one or two servers with PostgreSQL locally.
 
 Not done yet:
 
 - **Authentication.** "Logging in" currently means picking a player name. The server sets a cookie holding the user ID and player name, and the cookie is not signed. Real authentication is planned with Amazon Cognito.
-- **Containerisation.** There is no Dockerfile yet.
 - **Deployment.** The server has not been deployed. It is written with AWS in mind: logs are JSON lines for CloudWatch, and the graceful-shutdown budget (25 s) fits within ECS's 30 s stop timeout.
 
 ## Gameplay
@@ -210,6 +210,20 @@ web/                 browser client (login, lobby, game screen)
 
 4. Open http://localhost:8080, pick a name and start a game. The schema and the seed achievements are created on first start.
 
+## Running with Docker
+
+Needs only Docker with Compose. PostgreSQL runs in its own container, and `.env` is not used.
+
+```sh
+docker compose up --build                    # one server: http://localhost:8080
+docker compose --profile multi up --build    # two servers sharing one database: ports 8080 and 8081
+docker compose --profile multi down          # stop and remove the containers; add -v to delete the data too
+```
+
+To try routing between servers, create a game on one port and join it from the other. Use two browser profiles for two players: `localhost:8080` and `localhost:8081` share cookies, so one profile is one player.
+
+Known issue: after the redirect to the other server, the player lands back in the lobby. Joining again with the same game ID from there works.
+
 ## Tests
 
 ```sh
@@ -257,5 +271,6 @@ Other notes:
 ## Roadmap
 
 - Authentication with Amazon Cognito, replacing the name-only login and unsigned session cookie
-- Docker image
 - Deployment to AWS
+
+The full working list is in [CLAUDE.md](CLAUDE.md#roadmap).
