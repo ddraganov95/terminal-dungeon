@@ -6,7 +6,7 @@ import (
 	"time"
 	"uuid"
 
-	"unnamed-game/internal/game"
+	"terminal-dungeon/internal/game"
 )
 
 // A panicking DB write must not stop the worker: later writes still run.

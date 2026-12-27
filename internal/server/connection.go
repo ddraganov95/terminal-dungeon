@@ -8,9 +8,9 @@ import (
 	"time"
 	"uuid"
 
-	"unnamed-game/internal/db"
-	"unnamed-game/internal/game"
-	"unnamed-game/internal/safe"
+	"terminal-dungeon/internal/db"
+	"terminal-dungeon/internal/game"
+	"terminal-dungeon/internal/safe"
 
 	"github.com/gorilla/websocket"
 )

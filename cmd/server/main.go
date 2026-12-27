@@ -6,9 +6,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"unnamed-game/internal/db"
-	"unnamed-game/internal/logging"
-	"unnamed-game/internal/server"
+	"terminal-dungeon/internal/db"
+	"terminal-dungeon/internal/logging"
+	"terminal-dungeon/internal/server"
 
 	"github.com/joho/godotenv"
 )

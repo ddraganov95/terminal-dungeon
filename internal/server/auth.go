@@ -15,7 +15,7 @@ import (
 	"time"
 	"uuid"
 
-	"unnamed-game/internal/db"
+	"terminal-dungeon/internal/db"
 )
 
 const (

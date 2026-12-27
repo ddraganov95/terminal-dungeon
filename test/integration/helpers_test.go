@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"unnamed-game/internal/db"
-	"unnamed-game/internal/server"
-	"unnamed-game/internal/testutil/pgtest"
+	"terminal-dungeon/internal/db"
+	"terminal-dungeon/internal/server"
+	"terminal-dungeon/internal/testutil/pgtest"
 
 	"github.com/gorilla/websocket"
 )

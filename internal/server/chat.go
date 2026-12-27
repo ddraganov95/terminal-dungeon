@@ -8,7 +8,7 @@ import (
 	"maps"
 	"slices"
 
-	"unnamed-game/internal/game"
+	"terminal-dungeon/internal/game"
 )
 
 func (server *Server) BroadcastGlobalMessage(msg string) {

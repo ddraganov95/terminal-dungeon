@@ -9,7 +9,7 @@ import (
 	"time"
 	"uuid"
 
-	"unnamed-game/internal/db"
+	"terminal-dungeon/internal/db"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

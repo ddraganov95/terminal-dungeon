@@ -3,7 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
-	"unnamed-game/internal/game"
+	"terminal-dungeon/internal/game"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
