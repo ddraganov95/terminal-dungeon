@@ -104,6 +104,7 @@ Done one part at a time, each with its own plan and PR. Don't start an item unas
 - Claude-written messages for global achievement announcements, using the Claude SDK.
 - `HandleWebSocket` reads the shared game maps without `server.mu` (`FindGameByPlayerId`). Go can stop the whole process for that.
 - Chat messages can carry terminal control codes to other players' screens.
+- An achievement event that arrives just after a player quits is skipped ("achievement player session not found"), so the last moment's progress may be lost.
 - The lobby redirects to `/offline.html` when the server is down, but that page doesn't exist.
 - Login follow-ups: limit how many guests or logins one address can create; turn a guest into a full account; delete my account; change my name; send login emails through Amazon SES if Cognito's daily cap is reached.
 - More than one server on AWS (load balancer, auto scaling). Servers pass game connections to each other instead of redirecting players, and a player has one active game across all servers (the newest wins).
