@@ -388,6 +388,9 @@ func (player *Player) SendMessage(game *Game) {
 	}
 }
 func (player *Player) AddToMessageBuffer(key rune) {
+	if !unicode.IsPrint(key) {
+		return // other players' terminals would obey control codes
+	}
 	maxAllowedLength := MaxChatMessageLength - 5
 	if len(player.MessageBuffer) < maxAllowedLength {
 		player.MessageBuffer += string(key)

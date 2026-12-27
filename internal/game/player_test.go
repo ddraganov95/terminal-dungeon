@@ -174,6 +174,15 @@ func TestConnectWithoutKeybindsDoesNotPanic(t *testing.T) {
 	press(g, p, 'd', 'q', 'f')
 }
 
+func TestTypingIgnoresControlCodes(t *testing.T) {
+	g := newTestGame(t)
+	p := addPlayerAt(t, g, "alice", Position{X: 10, Y: 10})
+	press(g, p, '\r', 'h', '\x1b', '\x07', '\u009b', 'i')
+	if p.MessageBuffer != "hi" {
+		t.Fatalf("buffer = %q, want %q", p.MessageBuffer, "hi")
+	}
+}
+
 func TestTypingModeGameChat(t *testing.T) {
 	g := newTestGame(t)
 	p := addPlayerAt(t, g, "alice", Position{X: 5, Y: 5})
