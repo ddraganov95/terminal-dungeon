@@ -1,4 +1,4 @@
-module unnamed-game
+module terminal-dungeon
 
 go 1.27.5
 

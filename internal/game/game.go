@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"terminal-dungeon/internal/safe"
 	"time"
-	"unnamed-game/internal/safe"
 	"uuid"
 )
 

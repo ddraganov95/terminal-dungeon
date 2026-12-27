@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"uuid"
 
-	"unnamed-game/internal/game"
+	"terminal-dungeon/internal/game"
 )
 
 func (db *Database) FetchAchievementCatalog(ctx context.Context) ([]game.AchCatalogDTO, error) {

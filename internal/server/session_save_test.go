@@ -6,7 +6,7 @@ import (
 	"time"
 	"uuid"
 
-	"unnamed-game/internal/game"
+	"terminal-dungeon/internal/game"
 )
 
 func gameTime(t *testing.T, env *testEnv, userID uuid.UUID) int64 {

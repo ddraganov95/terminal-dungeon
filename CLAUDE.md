@@ -38,7 +38,7 @@ TEST_DB_NAME=terminal_dungeon_test go test -tags "integration faultinject" -run 
 
 ## Conventions
 
-- Go 1.27. Module name is `unnamed-game`.
+- Go 1.27. Module name is `terminal-dungeon`.
 - Keep dependencies few: standard library first (UUIDs come from the standard library `uuid` package). Ask before adding a module.
 - Files are LF (`.gitattributes` enforces it). Run `go fmt` on the Go code you change.
 - Goroutines that run game or request work start with `safe.Go`, and long-running loops wrap each item in `safe.Call`, so a panic ends only that game or event. A bare `go` is fine only for small plumbing (waiting on a WaitGroup or a context).

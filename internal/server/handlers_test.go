@@ -13,8 +13,8 @@ import (
 	"time"
 	"uuid"
 
-	"unnamed-game/internal/db"
-	"unnamed-game/internal/game"
+	"terminal-dungeon/internal/db"
+	"terminal-dungeon/internal/game"
 
 	"github.com/gorilla/websocket"
 	"go.uber.org/goleak"
