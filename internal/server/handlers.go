@@ -8,7 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"unnamed-game/internal/db"
 	"unnamed-game/internal/game"
@@ -251,9 +254,18 @@ func (server *Server) HandleLobbyChatWS(w http.ResponseWriter, r *http.Request, 
 			break
 		}
 
-		if len(msg) > 0 {
-			server.SendGlobalChatToDB(playerID, string(msg))
+		// Games draw chat on the players' terminals, which obey control codes.
+		text := strings.Map(func(r rune) rune {
+			if !unicode.IsPrint(r) {
+				return -1
+			}
+			return r
+		}, string(msg))
+		// The chat box in lobby.html has the same limit.
+		if text == "" || utf8.RuneCountInString(text) > game.MaxChatMessageLength {
+			continue
 		}
+		server.SendGlobalChatToDB(playerID, text)
 	}
 }
 

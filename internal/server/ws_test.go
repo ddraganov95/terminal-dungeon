@@ -347,6 +347,25 @@ func TestLobbyChatHistoryAndBroadcast(t *testing.T) {
 	}
 }
 
+// Chat is drawn on every player's terminal, which would obey control codes in
+// it. The page can't send more than 70 characters, but other clients can.
+func TestLobbyChatFiltersMessages(t *testing.T) {
+	env := newTestEnv(t)
+	ws := env.newClient("alice").mustDial("/ws/global-chat")
+	time.Sleep(300 * time.Millisecond) // listener connects asynchronously at boot
+
+	longest := strings.Repeat("é", game.MaxChatMessageLength)
+	ws.send(t, longest+"x")
+	ws.send(t, "\x1b\r\n")
+	ws.send(t, "\x1b[2Jhi\u009b\x07 there")
+	ws.send(t, longest)
+	for _, want := range []string{"[alice]: [2Jhi there", "[alice]: " + longest} {
+		if got := ws.waitFor(t, defaultWait, "chat message", func(string) bool { return true }); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+}
+
 // Lobby chat goes ws -> DB -> NOTIFY -> server LISTEN connection -> broadcast.
 // After that LISTEN connection is killed (DB restart, network blip) chat must
 // come back on its own.
