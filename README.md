@@ -21,7 +21,6 @@ Work in progress. What exists today:
 Not done yet:
 
 - **Authentication.** "Logging in" currently means picking a player name. The server sets a cookie holding the user ID and player name, and the cookie is not signed. Real authentication is planned with Amazon Cognito.
-- **Deployment.** The server has not been deployed. It is written with AWS in mind: logs are JSON lines for CloudWatch, and the graceful-shutdown budget (25 s) fits within ECS's 30 s stop timeout.
 
 ## Gameplay
 
@@ -239,6 +238,24 @@ volumes:
 
 Known issue: after the redirect to the other server, the player lands back in the lobby. Joining again with the same game ID from there works.
 
+## Deployment
+
+The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, with Caddy in front for HTTPS and PostgreSQL on Amazon RDS.
+
+- `infra/aws.yaml` is the CloudFormation template: server, fixed IP, firewall, database and permissions.
+- `compose.prod.yaml` is what runs on the server.
+- Each merge to `main` that passes CI publishes the image and deploys it. A deploy ends running games and interrupts the site for a few seconds.
+- RDS holds all the data, is reachable only from the server, and keeps 1 day of automatic backups (the AWS Free plan refuses 7), so take a manual snapshot before risky changes. The server holds none, so it can be replaced; re-run the last deploy job afterwards.
+
+Merging does not apply the template. To create or update the AWS side:
+
+```sh
+aws cloudformation deploy --stack-name terminal-dungeon --template-file infra/aws.yaml \
+  --capabilities CAPABILITY_IAM --region eu-north-1 --profile dungeon
+```
+
+The top of the template lists what has to exist first. GitHub needs the secrets `AWS_ROLE_ARN` (push images) and `AWS_DEPLOY_ROLE_ARN` (deploy).
+
 ## Tests
 
 ```sh
@@ -286,6 +303,6 @@ Other notes:
 ## Roadmap
 
 - Authentication with Amazon Cognito, replacing the name-only login and unsigned session cookie
-- Deployment to AWS
+- More than one server on AWS
 
 The full working list is in [CLAUDE.md](CLAUDE.md#roadmap).

@@ -32,6 +32,7 @@ TEST_DB_NAME=terminal_dungeon_test go test -tags "integration faultinject" -run 
 - `internal/safe` panic-recovering goroutine helpers
 - `internal/testutil` test DB helper (`pgtest`), `KnownBug` marker
 - `test/integration` end-to-end tests (build tag `integration`)
+- `infra/aws.yaml` CloudFormation for the live server; `compose.prod.yaml` runs on it. Merging deploys the game but does not apply the template. All live data is in the RDS `Database`.
 - `web/` plain HTML/CSS/JS client, no build step (has its own CLAUDE.md)
 
 ## Conventions
@@ -101,7 +102,7 @@ Done one part at a time, each with its own plan and PR. Don't start an item unas
 - Left over from PR #8: blocking DB work and `g.GameChat <-` sends in the game event listener; lobby chat over 70 characters is dropped silently; a player can have sessions on two servers at once.
 - Performance tests for the batch writes after a player disconnects and after a game ends.
 - Claude-written messages for global achievement announcements, using the Claude SDK.
-- AWS: ECS on EC2, load balancer, auto scaling groups. Decide first how players reach the server that runs their game.
+- More than one server on AWS (load balancer, auto scaling). Decide first how players reach the server that runs their game.
 
 ## Gotchas
 
