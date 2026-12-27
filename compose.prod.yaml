@@ -1,5 +1,6 @@
 # The live site. The deploy job (infra/aws.yaml, .github/workflows/ci.yml) runs
-# this on the server and sets IMAGE, DB_* and COGNITO_*. The database is RDS.
+# this on the server and sets IMAGE, DB_*, COGNITO_* and
+# ANTHROPIC_API_KEY. The database is RDS.
 name: terminal-dungeon
 
 services:
@@ -17,6 +18,7 @@ services:
       COGNITO_DOMAIN: ${COGNITO_DOMAIN:?}
       COGNITO_ISSUER: ${COGNITO_ISSUER:?}
       COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:?}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?}
       # HOST and PORT form the address in game redirects, so PORT is the public
       # HTTPS port. The game itself speaks plain HTTP here, behind Caddy.
       HOST: ${DOMAIN:-terminal-dungeon.duckdns.org}

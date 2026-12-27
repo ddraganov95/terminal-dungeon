@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"terminal-dungeon/internal/game"
+	"terminal-dungeon/internal/safe"
 )
 
 func (server *Server) BroadcastGlobalMessage(msg string) {
@@ -69,5 +70,18 @@ func (server *Server) handleAchievementUnlockedEvent(payload string) {
 		slog.Debug("achievement unlocked, not announced globally", "player_id", payloadJson.PlayerID, "title", payloadJson.Title)
 		return
 	}
-	server.BroadcastGlobalMessage(fmt.Sprintf("[Achievement]: %s unlocked %s!", payloadJson.PlayerID, payloadJson.Title))
+	standby := standbyAnnouncement(payloadJson.PlayerID, payloadJson.Title)
+	if server.serverConfig.AnthropicAPIKey == "" {
+		server.BroadcastGlobalMessage("[Achievement]: " + standby)
+		return
+	}
+	// In the background: this goroutine also delivers the global chat.
+	safe.Go("announce achievement", func() {
+		line, err := server.writeAnnouncement(payloadJson.PlayerID, payloadJson.Title)
+		if err != nil {
+			slog.Warn("using a standby announcement", "player_id", payloadJson.PlayerID, "error", err)
+			line = standby
+		}
+		server.BroadcastGlobalMessage("[Achievement]: " + line)
+	}, nil)
 }
