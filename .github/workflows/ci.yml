@@ -92,21 +92,25 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      packages: write
-    env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      id-token: write # lets the job request a short-lived AWS login
     steps:
       - uses: actions/checkout@v7
-      - name: Log in to the GitHub container registry
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Build
-        # The label links the package to this repository.
-        run: >-
-          docker build
-          --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}"
-          -t "$IMAGE:latest" -t "$IMAGE:${{ github.sha }}" .
-      - name: Push
-        run: docker push --all-tags "$IMAGE"
+      # The role trusts only this repository's main branch and can only push to
+      # the terminal-dungeon registry.
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/terminal-dungeon
+        # Without provenance each push is one image, so the registry's "keep the
+        # 10 newest" rule counts versions.
+        run: |
+          docker build --provenance=false -t "$IMAGE:latest" -t "$IMAGE:${{ github.sha }}" .
+          docker push --all-tags "$IMAGE"
 
   # Report only for now: these tools have open findings in existing code. Once
   # those are reviewed, remove continue-on-error so new findings fail the run.
