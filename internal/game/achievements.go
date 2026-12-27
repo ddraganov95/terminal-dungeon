@@ -386,16 +386,6 @@ func (e *AchievementEngine) checkAndApplyProgress(playerID string, p *PlayerProg
 	return unlocked
 }
 
-func (e *AchievementEngine) isAchievementComplete(def *AchievementDef, p *PlayerProgress) bool {
-	for groupID, groupDef := range def.Groups {
-		currentMask := p.GroupMasks[def.ID][groupID]
-		if currentMask == groupDef.TargetMask {
-			return true
-		}
-	}
-	return false
-}
-
 type AchievementUnlockedPayload struct {
 	Message              string
 	IsGlobalAnnouncement bool

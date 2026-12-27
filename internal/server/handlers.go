@@ -159,6 +159,7 @@ func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request, pl
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
 	newConnection := &GameWSConnection{
 		Conn:     conn,
 		Ctx:      ctx,
@@ -207,6 +208,7 @@ func (server *Server) HandleLobbyChatWS(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
 	server.lobbyMu.Lock()
 	chatConn := &ChatWSConnection{
 		Conn:     conn,
@@ -352,7 +354,7 @@ func getCurrentUserFromPage(userID uuid.UUID, usersOnLeaderboard []db.UserLeader
 			return usersOnLeaderboard[i], nil
 		}
 	}
-	return db.UserLeaderboardView{}, errors.New("Couldn't find user on his leaderboard page")
+	return db.UserLeaderboardView{}, errors.New("user not found on their leaderboard page")
 }
 
 type LeaderboardReponse struct {

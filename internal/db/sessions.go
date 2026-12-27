@@ -75,7 +75,7 @@ func (db *Database) CreateGuest(ctx context.Context) (*UserRef, error) {
 	ON CONFLICT DO NOTHING;
 	`
 	for range 20 { // the number may be taken by another guest
-		guest := UserRef{UserID: uuid.New(), PlayerID: fmt.Sprintf("Guest-%d", 1000+mathrand.IntN(99000))}
+		guest := UserRef{UserID: uuid.New(), PlayerID: fmt.Sprintf("Guest-%d", 1000+mathrand.IntN(99000))} // #nosec G404 -- a display name, not a secret
 		tag, err := db.pool.Exec(ctx, query, guest.UserID, guest.PlayerID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create guest: %w", err)

@@ -88,7 +88,7 @@ func (server *Server) startSession(w http.ResponseWriter, r *http.Request, userI
 
 // setCookie deletes the cookie when maxAge is negative.
 func setCookie(w http.ResponseWriter, r *http.Request, name, value, path string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is off only on plain HTTP (local runs)
 		Name:     name,
 		Value:    value,
 		Path:     path,
