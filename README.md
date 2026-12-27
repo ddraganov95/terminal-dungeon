@@ -1,6 +1,6 @@
 # Terminal Dungeon
 
-[![CI/CD](https://github.com/ddraganov95/unnamed-game/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ddraganov95/unnamed-game/actions/workflows/ci.yml)
+[![CI/CD](https://github.com/ddraganov95/terminal-dungeon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ddraganov95/terminal-dungeon/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A real-time, two-player co-op dungeon crawler, written in Go, that runs entirely on the server and plays in the browser as a terminal.
