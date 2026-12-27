@@ -64,6 +64,7 @@ func rewindMigrations(t *testing.T, d *db.Database) {
 	if _, err := d.Pool().Exec(ctxT(t), `
 		DROP TABLE goose_db_version, sessions;
 		DROP INDEX users_player_id_lower;
+		DROP INDEX user_stats_leaderboard;
 		ALTER TABLE users DROP COLUMN is_guest;
 		ALTER TABLE users ALTER COLUMN user_id SET DEFAULT gen_random_uuid();`); err != nil {
 		t.Fatal(err)
@@ -798,6 +799,31 @@ func TestLeaderboardTieBreakByEarliestAchieved(t *testing.T) {
 	rows, _ := d.FetchLeaderboardPage(ctx, 1, 10)
 	if len(rows) < 2 || rows[0].UserID != early {
 		t.Fatalf("tie should rank the earlier achiever first: %+v", rows)
+	}
+}
+
+// Players with the same score and time must still each have one place, or a
+// player could be missing from their own page.
+func TestLeaderboardEqualPlayersEachHaveOnePlace(t *testing.T) {
+	d := pgtest.Open(t)
+	ids := seedLeaderboard(t, d, 25)
+	if _, err := d.Pool().Exec(ctxT(t), "UPDATE user_stats SET highest_score=50, highest_score_achieved_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	ranks := map[int]bool{}
+	for _, id := range ids {
+		rows, err := d.FetchUserLeaderboard(ctxT(t), id, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows[:min(len(rows), 10)] {
+			if row.UserID == id {
+				ranks[row.Rank] = true
+			}
+		}
+	}
+	if len(ranks) != len(ids) {
+		t.Errorf("%d players have %d different ranks on their own pages", len(ids), len(ranks))
 	}
 }
 
