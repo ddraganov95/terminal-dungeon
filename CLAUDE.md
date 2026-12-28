@@ -20,6 +20,7 @@ go test ./...                                  # unit tests; DB tests skip witho
 TEST_DB_NAME=terminal_dungeon_test go test -race ./...
 TEST_DB_NAME=terminal_dungeon_test go test -tags integration ./test/integration/
 TEST_DB_NAME=terminal_dungeon_test go test -tags "integration faultinject" -run GamePanic ./test/integration/
+RUN_CLAUDE_EVAL=1 go test -count=1 -v -run AnnouncementEval ./internal/server   # 40 real announcements from Claude; needs ANTHROPIC_API_KEY, costs under a cent
 ```
 
 `TEST_DB_NAME` must differ from `DB_NAME`: tests truncate every table.
