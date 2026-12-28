@@ -180,6 +180,8 @@ Resources:
 
               registry=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
               aws ecr get-login-password --region ${AWS::Region} | docker login -u AWS --password-stdin $registry
+              # Right after a merge, CI may still be building this version.
+              timeout 300 bash -c 'until docker pull -q $0; do sleep 10; done' $registry/terminal-dungeon:${Sha}
               docker run -d --name game --restart unless-stopped --stop-timeout 30 -p 8080:8080 \
                 -e HOST="$(ec2-metadata --quiet --local-ipv4)" -e PORT=8080 \
                 -e DB_HOST=${DatabaseHost} -e DB_USER=dungeon_admin -e DB_PASSWORD -e DB_NAME=terminal_dungeon -e DB_SSLMODE=require \
@@ -217,22 +219,29 @@ Resources:
         # Removing a server would end the games on it.
         DisableScaleIn: true
 
-  Zone:
-    Type: AWS::Route53::HostedZone
+  # The private name Caddy looks up. DNS also remembers that a name does not
+  # exist, for 15 minutes in a plain Route 53 zone. Here it is 5 seconds.
+  Names:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
     DependsOn: Timer
     Properties:
       Name: terminal-dungeon.internal
-      VPCs: [{VPCId: !Ref Vpc, VPCRegion: !Ref AWS::Region}]
+      Vpc: !Ref Vpc
+      Properties: {DnsProperties: {SOA: {TTL: 5}}}
+
+  GameName:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: game
+      NamespaceId: !Ref Names
+      DnsConfig: {RoutingPolicy: WEIGHTED, DnsRecords: [{Type: A, TTL: 5}]}
 
   # Switches players over. Created last, when a server is ready, and deleted
   # first.
   Switch:
-    Type: AWS::Route53::RecordSet
+    Type: AWS::ServiceDiscovery::Instance
     DependsOn: Servers
     Properties:
-      HostedZoneId: !Ref Zone
-      Name: game.terminal-dungeon.internal
-      Type: A
-      AliasTarget:
-        DNSName: !GetAtt LoadBalancer.DNSName
-        HostedZoneId: !GetAtt LoadBalancer.CanonicalHostedZoneID
+      ServiceId: !Ref GameName
+      InstanceId: load-balancer
+      InstanceAttributes: {AWS_ALIAS_DNS_NAME: !GetAtt LoadBalancer.DNSName}
