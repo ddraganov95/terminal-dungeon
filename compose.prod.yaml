@@ -62,6 +62,17 @@ configs:
           to game:8080
           # The load balancer overwrites X-Forwarded-Proto.
           header_up Forwarded "proto=https"
+          # The load balancer has no server left, because the extra servers are
+          # stopping or AWS took one back.
+          @none {
+            status 503
+            header Server awselb*
+          }
+          handle_response @none {
+            reverse_proxy game:8080 {
+              header_up Forwarded "proto=https"
+            }
+          }
         }
       }
 
