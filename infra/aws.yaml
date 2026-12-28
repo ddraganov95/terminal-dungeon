@@ -6,8 +6,9 @@ Description: Terminal Dungeon - one game server, its database and its logins
 #     --capabilities CAPABILITY_IAM --region eu-north-1 --profile dungeon
 #
 # Not in this stack, created by hand: the ECR repository "terminal-dungeon", the
-# GitHub OIDC provider, the role that pushes images, the database password (SSM
-# parameter /terminal-dungeon/db-password, a SecureString), and the monthly budget
+# GitHub OIDC provider, the role that pushes images, the database password and the
+# Claude API key (SSM parameters /terminal-dungeon/db-password and
+# /terminal-dungeon/anthropic-api-key, SecureStrings), and the monthly budget
 # alert, which CloudFormation does not support in this region.
 
 Parameters:
@@ -442,6 +443,8 @@ Resources:
                   export DB_HOST=${Database.Endpoint.Address}
                   DB_PASSWORD=$(aws ssm get-parameter --region ${AWS::Region} --name /terminal-dungeon/db-password --with-decryption --query Parameter.Value --output text)
                   export DB_PASSWORD
+                  ANTHROPIC_API_KEY=$(aws ssm get-parameter --region ${AWS::Region} --name /terminal-dungeon/anthropic-api-key --with-decryption --query Parameter.Value --output text)
+                  export ANTHROPIC_API_KEY
                   export COGNITO_DOMAIN=https://${LoginPages}.auth.${AWS::Region}.amazoncognito.com
                   export COGNITO_ISSUER=${Users.ProviderURL}
                   export COGNITO_CLIENT_ID=${GameClient}

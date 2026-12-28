@@ -68,6 +68,10 @@ type ServerConfig struct {
 	CognitoDomain   string // the login pages, https://...amazoncognito.com
 	CognitoIssuer   string
 	CognitoClientID string
+	// Claude writes the global achievement announcements. Without a key,
+	// one of a few standby messages is used.
+	AnthropicAPIKey string
+	AnthropicURL    string
 }
 type GameWSConnection struct {
 	Conn *websocket.Conn
@@ -125,6 +129,9 @@ func NewServer(ctx context.Context) (*Server, error) {
 		CognitoDomain:   db.GetEnv("COGNITO_DOMAIN", ""),
 		CognitoIssuer:   db.GetEnv("COGNITO_ISSUER", ""),
 		CognitoClientID: db.GetEnv("COGNITO_CLIENT_ID", ""),
+
+		AnthropicAPIKey: db.GetEnv("ANTHROPIC_API_KEY", ""),
+		AnthropicURL:    "https://api.anthropic.com",
 	})
 }
 

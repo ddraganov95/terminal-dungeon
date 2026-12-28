@@ -21,6 +21,7 @@ The Go server owns all game state. It simulates each game in its own goroutines,
 - **Achievements as data:** a new one is a database row with AND/OR requirements, not new code. [Achievement engine](#achievement-engine)
 - **Tested against the real thing:** unit, race-detector and end-to-end tests with real servers and a real PostgreSQL, on every pull request. [Tests](#tests)
 - **Measured under load:** one small AWS server (t3.micro, 2 vCPU, 1 GB) runs 100 players in 50 games at the full 33 frames a second. [Performance](#performance)
+- **Announcements written by Claude:** a new joke for every big achievement, and a standby message if the AI is slow or down. [Announcements](#announcements-written-by-claude)
 - **Deployed automatically:** each merge that passes CI goes live on AWS, which is described in CloudFormation. [Deployment](#deployment)
 
 ## Gameplay
@@ -83,7 +84,7 @@ Each player's keybinds are saved to their profile from the lobby's configuration
 - **Profile:** lifetime totals (kills, XP, damage dealt and taken, deaths, levels completed, play time) and highest level.
 - **Achievements:** progress and unlocked achievements.
 - **Leaderboard:** ranked by highest score, with paging. It opens on the page that contains the current player.
-- **Global chat:** shared by every lobby and every game on every server instance. Unlocking some achievements announces it here.
+- **Global chat:** shared by every lobby and every game on every server instance. Unlocking some achievements announces it here, in a line written by Claude.
 
 ## Architecture
 
@@ -143,6 +144,14 @@ flowchart LR
 - Requirements in the same group must all be met (AND); meeting any one group unlocks the achievement (OR). For example, *Beginner Slayer* is "kill 10 goblins OR 1 archer", and *Speedy Goblin Slayer* is "clear a level in under 60 seconds AND kill 3 goblins". Progress within a group is a bitmask, so "is this group complete?" is a single integer comparison.
 - Events are counted inside the game loop, so a save that follows always includes them.
 
+### Announcements written by Claude
+
+Some achievements are announced to everyone. Claude Haiku 5.5 writes a new line each time, such as `[Achievement]: Rook-7 has ruined goblin family reunions.`
+
+- The request runs in the background, so the game and the chat never wait for it.
+- The line is used only if it names the player, fits the chat and is a single line. Otherwise, or if Claude doesn't answer within 5 seconds, players get one of five standby messages.
+- Claude gets the player's name and the achievement, nothing else.
+
 ### Persistence
 
 - **Schema.** Versioned [Goose](https://github.com/pressly/goose) migrations, embedded in the binary with `go:embed`. `server migrate` applies the pending ones, each in its own transaction and under a Postgres lock. The server itself never changes the schema and refuses to start while migrations are pending.
@@ -172,7 +181,7 @@ flowchart LR
 
 ## Tech stack
 
-- **Backend:** Go 1.27, standard library `net/http` routing, [gorilla/websocket](https://github.com/gorilla/websocket), [pgx v5](https://github.com/jackc/pgx), [Goose](https://github.com/pressly/goose)
+- **Backend:** Go 1.27, standard library `net/http` routing, [gorilla/websocket](https://github.com/gorilla/websocket), [pgx v5](https://github.com/jackc/pgx), [Goose](https://github.com/pressly/goose), [Claude Go SDK](https://github.com/anthropics/anthropic-sdk-go)
 - **Database:** PostgreSQL (PL/pgSQL functions, triggers, JSONB, window functions, `LISTEN/NOTIFY`)
 - **Frontend:** plain HTML, CSS and JavaScript, [xterm.js](https://xtermjs.org/)
 - **Testing:** Go `testing`, `-race`, [goleak](https://github.com/uber-go/goleak), staticcheck, gosec, govulncheck
@@ -213,6 +222,7 @@ infra/aws.yaml       CloudFormation template for the live server
    | `HOST` | `localhost` | Host this instance advertises for its games (used for cross-instance redirects) |
    | `PORT` | `8080` | HTTP port |
    | `COGNITO_DOMAIN`, `COGNITO_ISSUER`, `COGNITO_CLIENT_ID` | | Outputs of the AWS stack. Without them only guests can play |
+   | `ANTHROPIC_API_KEY` | | Lets Claude write the global achievement announcements. Without it, one of five standby messages is used |
    | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
 3. Create the schema and the seed achievements. Run this again after pulling new migrations:
@@ -231,7 +241,7 @@ infra/aws.yaml       CloudFormation template for the live server
 
 ## Running with Docker
 
-Needs only Docker with Compose. PostgreSQL 16 runs in its own container with its own volume. `DB_PASSWORD` and `COGNITO_*` are used if `.env` sets them; the other `.env` values are not.
+Needs only Docker with Compose. PostgreSQL 16 runs in its own container with its own volume. `DB_PASSWORD`, `COGNITO_*` and `ANTHROPIC_API_KEY` are used if `.env` sets them; the other `.env` values are not.
 
 ```sh
 docker compose up --build                    # one server: http://localhost:8080
@@ -369,7 +379,6 @@ LOAD_URL=http://localhost:8080 LOAD_PLAYERS=50,100,200 \
 
 ## Roadmap
 
-- Announcements for global achievements written by Claude
 - An offline page for when the server is down
 - Turn a guest into a full account, delete an account, change a name
 - More than one server on AWS

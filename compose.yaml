@@ -1,4 +1,4 @@
-# Local use only. DB_PASSWORD and COGNITO_* are read from .env when set there;
+# Local use only. DB_PASSWORD, COGNITO_* and ANTHROPIC_API_KEY are read from .env when set there;
 # the other .env values are not used.
 #
 #   docker compose up --build                    one server, localhost:8080
@@ -27,6 +27,8 @@ x-server-env: &server-env
   COGNITO_DOMAIN: ${COGNITO_DOMAIN:-}
   COGNITO_ISSUER: ${COGNITO_ISSUER:-}
   COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
+  # From .env. Without it, achievements get standby announcements.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
 services:
   db:

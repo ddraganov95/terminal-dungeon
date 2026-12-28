@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -114,7 +115,7 @@ func TestAchievementAnnouncementReachesLobby(t *testing.T) {
 		t.Fatal(err)
 	}
 	lobby.waitFor(t, "achievement announcement", func(m string) bool {
-		return m == "[Achievement]: alice unlocked Goblin Slayer Apprentice!"
+		return strings.HasPrefix(m, "[Achievement]: ") && strings.Contains(m, "alice") && strings.Contains(m, "Goblin Slayer Apprentice")
 	})
 }
 
