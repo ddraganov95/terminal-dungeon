@@ -1,0 +1,238 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Terminal Dungeon - extra game servers behind a load balancer, for a few hours
+
+# Started and stopped with the "Scale" workflow on GitHub. It holds no data and
+# deletes itself at StopAt. The live server (infra/aws.yaml) keeps running; its
+# Caddy sends players here while game.terminal-dungeon.internal exists.
+
+Parameters:
+  Sha:
+    Type: String
+    AllowedPattern: "^[0-9a-f]{40}$"
+    Description: The version to run, a commit on main that CI has published
+  StopAt:
+    Type: String
+    Description: When to delete everything, in UTC, such as 2027-01-31T18:00:00.000Z
+  Spot:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Spare AWS servers, about 75% cheaper. AWS can take one back with 2 minutes' notice
+  MaxServers:
+    Type: Number
+    Default: 2
+    Description: More than 2 needs a higher vCPU limit from AWS
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Default: ami-0a925b514f77b3e1e
+    Description: Amazon Linux 2023, x86_64, eu-north-1, as in infra/aws.yaml
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+    Default: vpc-091ebaf4eba116f2d
+    Description: The default network, where the live server is
+  # The same data centre as the live server, which keeps the delay between
+  # servers low.
+  ServerSubnet:
+    Type: AWS::EC2::Subnet::Id
+    Default: subnet-0943c4e4d6803746b
+  LoadBalancerSubnets: # at least two data centres; must include ServerSubnet's
+    Type: List<AWS::EC2::Subnet::Id>
+    Default: subnet-0943c4e4d6803746b,subnet-0bf8463adb11ac4d7
+
+Conditions:
+  UseSpot: !Equals [!Ref Spot, "true"]
+
+Resources:
+  # Repeats until the stack is gone. Everything else depends on it, so it is
+  # created first and deleted last.
+  Timer:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Deletes the extra game servers
+      ScheduleExpression: rate(15 minutes)
+      StartDate: !Ref StopAt
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:cloudformation:deleteStack
+        RoleArn: !ImportValue terminal-dungeon-StopRoleArn
+        Input: !Sub '{"StackName": "${AWS::StackName}"}'
+
+  LoadBalancerAccess:
+    Type: AWS::EC2::SecurityGroup
+    DependsOn: Timer
+    Properties:
+      GroupDescription: The load balancer, from the live server only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, SourceSecurityGroupId: !ImportValue terminal-dungeon-WebOnly}
+
+  ServerAccess:
+    Type: AWS::EC2::SecurityGroup
+    DependsOn: Timer
+    Properties:
+      GroupDescription: Extra game servers, from the load balancer and other game servers
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !Ref LoadBalancerAccess}
+        - {IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !ImportValue terminal-dungeon-WebOnly}
+
+  ServersToServers:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref ServerAccess
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !Ref ServerAccess
+
+  # For games that run on the live server.
+  ServersToLiveServer:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !ImportValue terminal-dungeon-WebOnly
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !Ref ServerAccess
+
+  ServersToDatabase:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !ImportValue terminal-dungeon-DatabaseAccess
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref ServerAccess
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: internal
+      SecurityGroups: [!Ref LoadBalancerAccess]
+      Subnets: !Ref LoadBalancerSubnets
+      LoadBalancerAttributes:
+        # A quiet lobby chat sends nothing for a long time.
+        - {Key: idle_timeout.timeout_seconds, Value: "3600"}
+
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions: [{Type: forward, TargetGroupArn: !Ref Games}]
+
+  Games:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    DependsOn: Timer
+    Properties:
+      VpcId: !Ref Vpc
+      Port: 8080
+      Protocol: HTTP
+      HealthCheckPath: /
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      TargetGroupAttributes:
+        # A new server gets the new players, because the others are busy.
+        - {Key: load_balancing.algorithm.type, Value: least_outstanding_requests}
+        - {Key: deregistration_delay.timeout_seconds, Value: "30"}
+
+  ServerTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    DependsOn: Timer
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref ImageId
+        InstanceType: c7i-flex.large
+        IamInstanceProfile: {Name: !ImportValue terminal-dungeon-ServerProfile}
+        InstanceMarketOptions: !If [UseSpot, {MarketType: spot}, !Ref AWS::NoValue]
+        MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1}
+        Monitoring: {Enabled: true} # CPU every minute instead of every 5
+        NetworkInterfaces:
+          - {DeviceIndex: 0, AssociatePublicIpAddress: true, Groups: [!Ref ServerAccess]}
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: {VolumeSize: 10, VolumeType: gp3, Encrypted: true}
+        TagSpecifications:
+          # Not "terminal-dungeon": deploys go to servers with that name.
+          - ResourceType: instance
+            Tags: [{Key: Name, Value: terminal-dungeon-scaled}]
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              set -euo pipefail
+              trap '/opt/aws/bin/cfn-signal -e $? --region ${AWS::Region} --stack ${AWS::StackName} --resource Servers' EXIT
+
+              dnf install -y docker
+              # Longer than the game's 25 s shutdown budget, so games are saved.
+              echo '{"shutdown-timeout":40,"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}' > /etc/docker/daemon.json
+              systemctl enable --now docker
+
+              parameter() {
+                aws ssm get-parameter --region ${AWS::Region} --name "/terminal-dungeon/$1" --with-decryption --query Parameter.Value --output text
+              }
+              DB_PASSWORD=$(parameter db-password)
+              ANTHROPIC_API_KEY=$(parameter anthropic-api-key)
+              export DB_PASSWORD ANTHROPIC_API_KEY
+
+              registry=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
+              aws ecr get-login-password --region ${AWS::Region} | docker login -u AWS --password-stdin $registry
+              docker run -d --name game --restart unless-stopped --stop-timeout 30 -p 8080:8080 \
+                -e HOST="$(ec2-metadata --quiet --local-ipv4)" -e PORT=8080 \
+                -e DB_HOST=${DatabaseHost} -e DB_USER=dungeon_admin -e DB_PASSWORD -e DB_NAME=terminal_dungeon -e DB_SSLMODE=require \
+                -e COGNITO_DOMAIN=${CognitoDomain} -e COGNITO_ISSUER=${CognitoIssuer} -e COGNITO_CLIENT_ID=${CognitoClientId} \
+                -e ANTHROPIC_API_KEY $registry/terminal-dungeon:${Sha}
+              timeout 60 bash -c 'until curl -fsS -o /dev/null http://127.0.0.1:8080/; do sleep 1; done'
+            - DatabaseHost: !ImportValue terminal-dungeon-DatabaseHost
+              CognitoDomain: !ImportValue terminal-dungeon-CognitoDomain
+              CognitoIssuer: !ImportValue terminal-dungeon-CognitoIssuer
+              CognitoClientId: !ImportValue terminal-dungeon-CognitoClientId
+
+  Servers:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: [Listener, ServersToDatabase, ServersToServers, ServersToLiveServer]
+    CreationPolicy:
+      ResourceSignal: {Count: 1, Timeout: PT10M}
+    Properties:
+      MinSize: "1"
+      MaxSize: !Ref MaxServers
+      VPCZoneIdentifier: [!Ref ServerSubnet]
+      LaunchTemplate: {LaunchTemplateId: !Ref ServerTemplate, Version: !GetAtt ServerTemplate.LatestVersionNumber}
+      TargetGroupARNs: [!Ref Games]
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 180
+      DefaultInstanceWarmup: 60
+
+  AddServerWhenBusy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref Servers
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification: {PredefinedMetricType: ASGAverageCPUUtilization}
+        TargetValue: 50
+        # Removing a server would end the games on it.
+        DisableScaleIn: true
+
+  Zone:
+    Type: AWS::Route53::HostedZone
+    DependsOn: Timer
+    Properties:
+      Name: terminal-dungeon.internal
+      VPCs: [{VPCId: !Ref Vpc, VPCRegion: !Ref AWS::Region}]
+
+  # Switches players over. Created last, when a server is ready, and deleted
+  # first.
+  Switch:
+    Type: AWS::Route53::RecordSet
+    DependsOn: Servers
+    Properties:
+      HostedZoneId: !Ref Zone
+      Name: game.terminal-dungeon.internal
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt LoadBalancer.DNSName
+        HostedZoneId: !GetAtt LoadBalancer.CanonicalHostedZoneID

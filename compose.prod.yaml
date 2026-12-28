@@ -52,7 +52,17 @@ configs:
   caddyfile:
     content: |
       ${DOMAIN:-terminal-dungeon.duckdns.org} {
-        reverse_proxy game:8080
+        reverse_proxy {
+          # The extra servers' load balancer (infra/scale.yaml). While that name
+          # doesn't exist, players go to the game on this server.
+          dynamic a game.terminal-dungeon.internal 80 {
+            refresh 10s
+            versions ipv4
+          }
+          to game:8080
+          # The load balancer overwrites X-Forwarded-Proto.
+          header_up Forwarded "proto=https"
+        }
       }
 
 volumes:

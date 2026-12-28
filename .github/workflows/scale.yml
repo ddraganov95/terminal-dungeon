@@ -1,0 +1,52 @@
+name: Scale
+
+# Adds a load balancer and 1 to 2 bigger servers to the live site for a few hours
+# (infra/scale.yaml). They cost money while they run, and AWS deletes them when
+# the time is up, even if this workflow never runs again.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [start, stop]
+      hours:
+        description: How long to run (start only)
+        type: choice
+        options: ["1", "2", "4"]
+
+concurrency: scale
+
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # lets the job request a short-lived AWS login
+    env:
+      STACK: terminal-dungeon-scale
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_SCALE_ROLE_ARN }}
+          aws-region: eu-north-1
+      - name: Start
+        if: inputs.action == 'start'
+        env:
+          HOURS: ${{ inputs.hours }}
+          BUILDER: ${{ secrets.AWS_SCALE_BUILDER_ROLE_ARN }}
+        run: |
+          stop_at=$(date -u -d "+$HOURS hours" +%FT%T.000Z)
+          aws cloudformation create-stack --stack-name "$STACK" --template-body file://infra/scale.yaml \
+            --role-arn "$BUILDER" --on-failure DELETE \
+            --parameters "ParameterKey=Sha,ParameterValue=$GITHUB_SHA" "ParameterKey=StopAt,ParameterValue=$stop_at"
+          aws cloudformation wait stack-create-complete --stack-name "$STACK"
+          echo "Running until $stop_at UTC." >> "$GITHUB_STEP_SUMMARY"
+      - name: Stop
+        if: inputs.action == 'stop'
+        run: |
+          aws cloudformation delete-stack --stack-name "$STACK"
+          aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+      - name: Check the live site
+        run: curl -fsS --max-time 10 --retry 5 --retry-all-errors -o /dev/null https://terminal-dungeon.duckdns.org/

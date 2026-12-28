@@ -33,6 +33,11 @@ func TestRequestScheme(t *testing.T) {
 	if got := requestScheme(r); got != "https" {
 		t.Errorf("forwarded https: %s", got)
 	}
+	r.Header.Set("X-Forwarded-Proto", "http") // set by the load balancer
+	r.Header.Set("Forwarded", "proto=https")  // set by Caddy
+	if got := requestScheme(r); got != "https" {
+		t.Errorf("behind the load balancer: %s", got)
+	}
 	r2 := httptest.NewRequest("POST", "/", nil)
 	r2.TLS = &tls.ConnectionState{}
 	if got := requestScheme(r2); got != "https" {
