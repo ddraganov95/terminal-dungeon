@@ -20,9 +20,6 @@ x-server-env: &server-env
   DB_USER: dungeon_admin
   DB_PASSWORD: ${DB_PASSWORD:-local-dev-only}
   DB_NAME: terminal_dungeon
-  # HOST and PORT form the address sent to browsers in game redirects, so the
-  # published port must equal PORT.
-  HOST: localhost
   # From .env. Without them only guests can play.
   COGNITO_DOMAIN: ${COGNITO_DOMAIN:-}
   COGNITO_ISSUER: ${COGNITO_ISSUER:-}
@@ -60,6 +57,7 @@ services:
     <<: *server
     environment:
       <<: *server-env
+      HOST: server1 # where the other server reaches this one
       PORT: "8080"
     ports: ["8080:8080"]
     depends_on: &after-migrate
@@ -71,6 +69,7 @@ services:
     profiles: [multi]
     environment:
       <<: *server-env
+      HOST: server2
       PORT: "8081"
     ports: ["8081:8081"]
     depends_on: *after-migrate

@@ -155,15 +155,17 @@ Some achievements are announced to everyone. Claude Haiku 5.5 writes a new line 
 ### Persistence
 
 - **Schema.** Versioned [Goose](https://github.com/pressly/goose) migrations, embedded in the binary with `go:embed`. `server migrate` applies the pending ones, each in its own transaction and under a Postgres lock. The server itself never changes the schema and refuses to start while migrations are pending.
-- **Triggers.** Database triggers create default stat rows, add achievement points, and publish unlock notifications.
+- **Triggers.** Database triggers create default stat rows and add achievement points.
 - **Saving a session.** Each disconnect saves only what changed since the last save. Stats and achievement progress go to the database in a single transaction, sent as one pgx batch, so a player who quits and rejoins is not counted twice.
 - **Game events.** The game's event log is bulk-inserted with `COPY`. When a game ends, finalising its row, its stats and its remaining events happens in one transaction.
 - **Background writes.** Writes that don't need to block a request, such as chat messages, go through a bounded queue with a single worker. If the queue is full, the write is dropped and logged rather than blocking the caller.
 
 ### Running more than one instance
 
-- Each game's row records the host that runs it. Joining a game that lives on another instance returns a redirect URL to that instance.
+- Each game runs on one instance, and its row records that instance's address. An instance that gets a request for a game it doesn't run passes it on, including the WebSocket, so players on different instances can share a game and any load balancer works, without sticky sessions.
 - Global chat and achievement announcements go through PostgreSQL `LISTEN/NOTIFY`, so they reach players on every instance.
+- A player has one game across all instances. When they connect, the other instances hear about it through `NOTIFY` and close their older connection.
+- A game doesn't move: if its instance stops, the game is saved and ends.
 - If the listener connection drops, it reconnects with exponential backoff (1 s to 30 s).
 
 ### Resilience
@@ -219,7 +221,7 @@ infra/aws.yaml       CloudFormation template for the live server
    | `DB_PASSWORD` | `secretpassword123` | |
    | `DB_NAME` | `terminal_dungeon` | |
    | `DB_SSLMODE` | `disable` | |
-   | `HOST` | `localhost` | Host this instance advertises for its games (used for cross-instance redirects) |
+   | `HOST` | `localhost` | Address where the other instances reach this one |
    | `PORT` | `8080` | HTTP port |
    | `COGNITO_DOMAIN`, `COGNITO_ISSUER`, `COGNITO_CLIENT_ID` | | Outputs of the AWS stack. Without them only guests can play |
    | `ANTHROPIC_API_KEY` | | Lets Claude write the global achievement announcements. Without it, one of five standby messages is used |
@@ -249,7 +251,7 @@ docker compose --profile multi up --build    # two servers sharing one database:
 docker compose --profile multi down          # stop and remove the containers; add -v to delete the data too
 ```
 
-To try routing between servers, create a game on one port and join it from the other. Use two browser profiles for two players: `localhost:8080` and `localhost:8081` share cookies, so one profile is one player.
+To try routing between servers, create a game on one port and join it from the other: both players play the same game, each on their own port. Use two browser profiles for two players: `localhost:8080` and `localhost:8081` share cookies, so one profile is one player.
 
 To use a database volume you already have (PostgreSQL 16), stop the container that uses it and create `compose.override.yaml`, which Compose picks up automatically and git ignores. `DB_PASSWORD` in `.env` must be that database's password.
 
@@ -265,11 +267,11 @@ volumes:
     name: your-volume-name
 ```
 
-Known issue: after the redirect to the other server, the player lands back in the lobby. Joining again with the same game ID from there works.
-
 ## Deployment
 
 The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, with Caddy in front for HTTPS and PostgreSQL on Amazon RDS.
+
+> **Why only one server?** The game can run on several servers at once ([how](#running-more-than-one-instance)), but the live site runs on the AWS free tier, where a load balancer and extra servers would use up the credits within weeks. So one small server is always on, to keep the cost down.
 
 - `infra/aws.yaml` is the CloudFormation template: server, fixed IP, firewall, database, accounts and permissions.
 - `compose.prod.yaml` is what runs on the server.
@@ -373,8 +375,8 @@ LOAD_URL=http://localhost:8080 LOAD_PLAYERS=50,100,200 \
 | `GET` / `PUT` | `/api/users/me/config` | Keybinds and settings |
 | `GET` | `/api/leaderboard?page=N` | Leaderboard page |
 | `POST` | `/api/games` | Create a game |
-| `POST` | `/api/games/{id}/join` | Join a game. If it runs on another instance, returns a redirect to it |
-| `GET` | `/ws` | Game WebSocket (frames out, keystrokes in) |
+| `POST` | `/api/games/{id}/join` | Join a game, on whichever instance runs it |
+| `GET` | `/ws?game_id=ID` | Game WebSocket (frames out, keystrokes in) |
 | `GET` | `/ws/global-chat` | Lobby chat WebSocket |
 
 ## Roadmap

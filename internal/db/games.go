@@ -19,11 +19,14 @@ ON CONFLICT DO NOTHING;
 	_, err := db.pool.Exec(ctx, query, gameID, serverHost, "active")
 	return err
 }
-func (db *Database) FetchGameHostByGameId(ctx context.Context, gameID uuid.UUID) (string, error) {
+
+// FetchActiveGameHost returns the address of the server that runs the game, or
+// pgx.ErrNoRows if the game has ended or never existed.
+func (db *Database) FetchActiveGameHost(ctx context.Context, gameID uuid.UUID) (string, error) {
 	const query = `
-SELECT server_host 
-FROM games 
-WHERE game_id = $1
+SELECT server_host
+FROM games
+WHERE game_id = $1 AND status = 'active'
 `
 
 	var serverHost string

@@ -441,6 +441,8 @@ Resources:
                   registry=${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
                   export IMAGE=$registry/terminal-dungeon:{{ sha }}
                   export DB_HOST=${Database.Endpoint.Address}
+                  PRIVATE_IP=$(ec2-metadata --quiet --local-ipv4)
+                  export PRIVATE_IP
                   DB_PASSWORD=$(aws ssm get-parameter --region ${AWS::Region} --name /terminal-dungeon/db-password --with-decryption --query Parameter.Value --output text)
                   export DB_PASSWORD
                   ANTHROPIC_API_KEY=$(aws ssm get-parameter --region ${AWS::Region} --name /terminal-dungeon/anthropic-api-key --with-decryption --query Parameter.Value --output text)

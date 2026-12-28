@@ -114,7 +114,7 @@ func BenchmarkDatabase(b *testing.B) {
 			return d.InsertNewGame(ctx, uuid.New(), "localhost:8080")
 		}},
 		{"FindGame", func(ctx context.Context, i int) error {
-			_, err := d.FetchGameHostByGameId(ctx, games[i%len(games)])
+			_, err := d.FetchActiveGameHost(ctx, games[i%len(games)])
 			return err
 		}},
 		{"UnlockAchievement", func(ctx context.Context, i int) error {

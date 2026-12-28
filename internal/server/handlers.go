@@ -29,10 +29,10 @@ func writeJSON(w http.ResponseWriter, r *http.Request, v any) {
 
 func (server *Server) handleDBEvent(channel, payload string) {
 	switch channel {
-	case "achievement_unlocked":
-		server.handleAchievementUnlockedEvent(payload)
 	case "global_chat":
 		server.BroadcastGlobalMessage(payload)
+	case playerConnectedChannel:
+		server.handlePlayerConnectedEvent(payload)
 	default:
 		slog.Warn("unhandled db event channel", "channel", channel)
 	}
@@ -49,7 +49,7 @@ func (server *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 
-	if err := server.db.InsertNewGame(r.Context(), targetGameID, server.buildServerHost()); err != nil {
+	if err := server.db.InsertNewGame(r.Context(), targetGameID, server.address()); err != nil {
 		requestLogger(r.Context()).Error("failed to create game in db", "game_id", targetGameID, "player_id", playerID, "error", err)
 		http.Error(w, "Failed to create game", http.StatusInternalServerError)
 		return
@@ -73,7 +73,7 @@ func (server *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request, p
 
 	writeJSON(w, r, GameResponse{
 		GameID:      targetGameID.String(),
-		RedirectURL: server.BuildGamePageURL(r, server.buildServerHost(), targetGameID),
+		RedirectURL: gamePageURL(targetGameID),
 	})
 }
 
@@ -84,18 +84,7 @@ func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request, pla
 		http.Error(w, "Invalid game ID format", http.StatusBadRequest)
 		return
 	}
-	host, err := server.db.FetchGameHostByGameId(r.Context(), parsedID)
-	if err != nil {
-		requestLogger(r.Context()).Error("failed to look up game host", "game_id", parsedID, "error", err)
-		http.Error(w, "Game not found", http.StatusNotFound)
-		return
-	}
-	response := GameResponse{
-		GameID:      parsedID.String(),
-		RedirectURL: server.BuildGamePageURL(r, host, parsedID),
-	}
-	if host != server.buildServerHost() {
-		writeJSON(w, r, response)
+	if server.forwardToGameServer(w, r, parsedID) {
 		return
 	}
 
@@ -123,16 +112,27 @@ func (server *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request, pla
 	server.playerSessions[playerID] = targetGame.GameId
 	server.mu.Unlock()
 
-	writeJSON(w, r, response)
+	writeJSON(w, r, GameResponse{
+		GameID:      parsedID.String(),
+		RedirectURL: gamePageURL(parsedID),
+	})
 }
 
 func (server *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request, player *db.SessionUser) {
 	playerID := player.PlayerID
+	gameID, err := uuid.Parse(r.URL.Query().Get("game_id"))
+	if err != nil {
+		http.Error(w, "Invalid game ID format", http.StatusBadRequest)
+		return
+	}
+	if server.forwardToGameServer(w, r, gameID) {
+		return
+	}
 	server.mu.Lock()
 	server.playerUsers[playerID] = player.UserID
 	server.mu.Unlock()
 	g, ok := server.FindGameByPlayerId(playerID)
-	if !ok {
+	if !ok || g.GameId != gameID {
 		requestLogger(r.Context()).Warn("no game found for player on websocket connect", "player_id", playerID)
 		return
 	}

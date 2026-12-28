@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -46,7 +47,44 @@ func (server *Server) RegisterPlayer(ctx context.Context, g *game.Game, player *
 	server.mu.Lock()
 	server.activeConns[player.PlayerID] = conn
 	server.mu.Unlock()
+
+	server.runAsync("announce player connection", g.GameId, func(ctx context.Context) error {
+		payload, err := json.Marshal(playerConnected{PlayerID: player.PlayerID, Server: server.address()})
+		if err != nil {
+			return err
+		}
+		return server.db.CallFunction(ctx, "pg_notify", playerConnectedChannel, string(payload))
+	})
 	return nil
+}
+
+// playerConnectedChannel tells every server where a player just connected to a
+// game.
+const playerConnectedChannel = "player_connected"
+
+type playerConnected struct {
+	PlayerID string `json:"player_id"`
+	Server   string `json:"server"`
+}
+
+// handlePlayerConnectedEvent closes the player's game connection here if they
+// are now playing on another server, so nobody plays two games at once.
+func (server *Server) handlePlayerConnectedEvent(payload string) {
+	var event playerConnected
+	if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		slog.Error("failed to unmarshal player connected payload", "error", err)
+		return
+	}
+	if event.Server == server.address() {
+		return // HandleWebSocket has already closed the older connection
+	}
+	server.mu.RLock()
+	conn, exists := server.activeConns[event.PlayerID]
+	server.mu.RUnlock()
+	if exists {
+		slog.Info("closing connection, player is on another server", "player_id", event.PlayerID, "conn_id", conn.ConnID, "server", event.Server)
+		conn.Conn.Close()
+	}
 }
 
 func (server *Server) streamFrames(g *game.Game, playerID string, conn *GameWSConnection) {
@@ -140,10 +178,17 @@ func (server *Server) handleServerEvent(g *game.Game, event game.ServerEvent) bo
 
 		slog.Debug("triggering achievement unlock", "game_id", g.GameId, "user_id", userID, "achievement_id", event.Value)
 
+		payload, ok := event.Object.(game.AchievementUnlockedPayload)
 		server.runAsync("save achievement unlock", g.GameId, func(ctx context.Context) error {
-			return server.db.CallFunction(ctx, "player_achievement_unlock", userID, event.Value)
+			if err := server.db.CallFunction(ctx, "player_achievement_unlock", userID, event.Value); err != nil {
+				return err
+			}
+			if payload.IsGlobalAnnouncement {
+				return server.announceAchievement(event.PlayerID, event.Value)
+			}
+			return nil
 		})
-		if payload, ok := event.Object.(game.AchievementUnlockedPayload); ok && !payload.IsGlobalAnnouncement {
+		if ok && !payload.IsGlobalAnnouncement {
 			select {
 			case g.GameChat <- payload.Message:
 			default: // the game loop reads this, but may be waiting for us

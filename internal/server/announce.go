@@ -10,6 +10,9 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"uuid"
+
+	"terminal-dungeon/internal/game"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -51,17 +54,37 @@ func standbyAnnouncement(playerID, title string) string {
 	return fmt.Sprintf(standbyAnnouncements[rand.IntN(len(standbyAnnouncements))], playerID, title) // #nosec G404 -- a chat line, not a secret
 }
 
+// announceAchievement tells everyone on every server. Only the server that runs
+// the player's game calls it, so there is one line and one request to Claude.
+func (server *Server) announceAchievement(playerID, achievementID string) error {
+	id, err := uuid.Parse(achievementID)
+	if err != nil {
+		return err
+	}
+	line := server.announcement(playerID, server.achievementCat.Defs[id])
+	// Claude may have used up the caller's time.
+	ctx, cancel := context.WithTimeout(context.Background(), DBWriteTimeout)
+	defer cancel()
+	return server.db.CallFunction(ctx, "pg_notify", "global_chat", "[Achievement]: "+line)
+}
+
+func (server *Server) announcement(playerID string, def *game.AchievementDef) string {
+	if server.serverConfig.AnthropicAPIKey == "" {
+		return standbyAnnouncement(playerID, def.Title)
+	}
+	line, err := server.writeAnnouncement(playerID, def)
+	if err != nil {
+		slog.Warn("using a standby announcement", "player_id", playerID, "error", err)
+		return standbyAnnouncement(playerID, def.Title)
+	}
+	return line
+}
+
 // writeAnnouncement asks Claude for the chat line about an unlocked achievement.
-func (server *Server) writeAnnouncement(playerID, title string) (string, error) {
+func (server *Server) writeAnnouncement(playerID string, def *game.AchievementDef) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), announcementTimeout)
 	defer cancel()
 
-	var description string
-	for _, def := range server.achievementCat.Defs {
-		if def.Title == title {
-			description = def.Description
-		}
-	}
 	client := anthropic.NewClient(
 		option.WithAPIKey(server.serverConfig.AnthropicAPIKey),
 		option.WithBaseURL(server.serverConfig.AnthropicURL),
@@ -73,7 +96,7 @@ func (server *Server) writeAnnouncement(playerID, title string) (string, error) 
 		Thinking: anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}},
 		System:   []anthropic.TextBlockParam{{Text: announcementPrompt}},
 		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(
-			fmt.Sprintf("Player: %s\nAchievement: %s (%s)", playerID, title, description),
+			fmt.Sprintf("Player: %s\nAchievement: %s (%s)", playerID, def.Title, def.Description),
 		))},
 	})
 	if err != nil {

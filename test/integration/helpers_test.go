@@ -71,9 +71,10 @@ func startNode(t *testing.T, d *db.Database) *node {
 }
 
 type player struct {
-	n    *node
-	name string
-	http *http.Client
+	n      *node
+	name   string
+	http   *http.Client
+	gameID string // the last game created or joined
 }
 
 func (n *node) login(name string) *player {
@@ -109,6 +110,7 @@ func (p *player) createGame() gameResp {
 	}
 	var gr gameResp
 	json.NewDecoder(resp.Body).Decode(&gr)
+	p.gameID = gr.GameID
 	return gr
 }
 
@@ -117,6 +119,7 @@ func (p *player) join(gameID string) (int, gameResp) {
 	resp := p.post("/api/games/"+gameID+"/join", "")
 	var gr gameResp
 	json.NewDecoder(resp.Body).Decode(&gr)
+	p.gameID = gameID
 	return resp.StatusCode, gr
 }
 
@@ -125,8 +128,12 @@ type socket struct {
 	msgs chan string
 }
 
+// dial opens a websocket. "/ws" connects to the player's last game.
 func (p *player) dial(path string) *socket {
 	p.n.t.Helper()
+	if path == "/ws" {
+		path += "?game_id=" + p.gameID
+	}
 	u := "ws" + strings.TrimPrefix(p.n.ts.URL, "http") + path
 	d := websocket.Dialer{Jar: p.http.Jar, HandshakeTimeout: wait}
 	conn, _, err := d.Dial(u, nil)
@@ -215,14 +222,6 @@ func jsonType(typ string) func(string) bool {
 		}
 		return json.Unmarshal([]byte(m), &v) == nil && v.Type == typ
 	}
-}
-
-func hostOf(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return ""
-	}
-	return u.Host
 }
 
 func openDB(t *testing.T) *db.Database { return pgtest.Open(t) }

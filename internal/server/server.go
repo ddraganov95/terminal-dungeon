@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -62,6 +63,7 @@ type Server struct {
 	nextConnID   atomic.Uint64
 }
 type ServerConfig struct {
+	// Where the other game servers reach this one. Players never see it.
 	Host string `json:"host"`
 	Port string `json:"port"`
 	// Without these only guests can play.
@@ -173,7 +175,7 @@ func NewServerWithDB(ctx context.Context, database *db.Database, config ServerCo
 	}
 	go srv.dbWriteWorker() // #nosec G118 -- must outlive ctx to finish queued writes on shutdown
 	game.InitGameRegistries()
-	events := []string{"achievement_unlocked", "global_chat"}
+	events := []string{"global_chat", playerConnectedChannel}
 	go database.ListenToDBEvents(ctx, events, func(channel, payload string) {
 		safe.Call("db event", func() {
 			srv.handleDBEvent(channel, payload)
@@ -249,11 +251,14 @@ func (s *Server) Run(ctx context.Context) error {
 	slog.Info("server stopped")
 	return nil
 }
-func (server *Server) buildServerHost() string {
-	return fmt.Sprintf("%s:%s", server.serverConfig.Host, server.serverConfig.Port)
+
+// address is where the other game servers reach this one.
+func (server *Server) address() string {
+	return net.JoinHostPort(server.serverConfig.Host, server.serverConfig.Port)
 }
-func (server *Server) BuildGamePageURL(r *http.Request, host string, gameID uuid.UUID) string {
-	return fmt.Sprintf("%s://%s/game.html?gameId=%s", requestScheme(r), host, gameID.String())
+
+func gamePageURL(gameID uuid.UUID) string {
+	return "/game.html?gameId=" + gameID.String()
 }
 
 // shutdown runs the stages in dependency order under one deadline: stop

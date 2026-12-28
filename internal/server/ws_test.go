@@ -102,7 +102,7 @@ func TestWebSocketFramesAreCompressed(t *testing.T) {
 			return wire, err
 		},
 	}
-	conn, _, err := d.Dial("ws"+strings.TrimPrefix(env.ts.URL, "http")+"/ws", nil)
+	conn, _, err := d.Dial("ws"+strings.TrimPrefix(env.ts.URL, "http")+"/ws?game_id="+c.gameID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
