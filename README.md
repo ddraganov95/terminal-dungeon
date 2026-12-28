@@ -21,6 +21,7 @@ The Go server owns all game state. It simulates each game in its own goroutines,
 - **Achievements as data:** a new one is a database row with AND/OR requirements, not new code. [Achievement engine](#achievement-engine)
 - **Tested against the real thing:** unit, race-detector and end-to-end tests with real servers and a real PostgreSQL, on every pull request. [Tests](#tests)
 - **Measured under load:** one small AWS server (t3.micro, 2 vCPU, 1 GB) runs 100 players in 50 games at the full 33 frames a second. [Performance](#performance)
+- **Scales out:** players on different servers share a game. With a load balancer and two bigger servers, the second one added by auto scaling, the live site ran 450 players at 33 frames a second. [Load test](#with-the-extra-servers)
 - **Announcements written by Claude:** a new joke for every big achievement, and a standby message if the AI is slow or down. [Announcements](#announcements-written-by-claude)
 - **Deployed automatically:** each merge that passes CI goes live on AWS, which is described in CloudFormation. [Deployment](#deployment)
 
@@ -287,7 +288,7 @@ flowchart LR
     G & S1 & S2 --> DB[(PostgreSQL)]
 ```
 
-- Players keep the same address. Caddy looks up a private name that exists only while the extra servers are ready.
+- Players keep the same address. Caddy checks every 2 seconds whether the load balancer answers. If it does, players go there, otherwise to the small server.
 - The extra servers are [Spot instances](https://aws.amazon.com/ec2/spot/), spare capacity at a fraction of the price.
 - A timer inside AWS deletes everything after the chosen number of hours, and tries again every 15 minutes until it is gone. Games on the extra servers are saved and end.
 - All traffic still enters through the small server, so it stays a single point of failure.
@@ -353,6 +354,25 @@ Bots played on the live site over HTTPS, two per game, moving and attacking all 
 - **The CPU is the limit.** Each player costs about 2% of one vCPU and 20 kB/s of traffic. Compression makes the frames about 24 times smaller.
 - **100 players is a peak, not an all-day load.** A t3.micro runs at full speed only while it has CPU credits: by calculation, about 2.5 hours with 100 players when they are full. Around 10 players can play non-stop without using them up.
 
+### With the extra servers
+
+The same bots at the same address, with the [extra servers](#more-servers-on-demand) running (c7i-flex.large, 2 vCPU and 4 GB each).
+
+| Players | One extra server | Slowest 1% of gaps | Two extra servers | Slowest 1% of gaps |
+|---|---|---|---|---|
+| 200 | 33.0 fps | 42 ms | 33.3 fps | 33 ms |
+| 250 | 33.1 fps | 58 ms | | |
+| 300 | 30.5 fps | 119 ms | 33.2 fps | 57 ms |
+| 400 | 22.7 fps | 208 ms | 32.9 fps | 138 ms |
+| 450 | 20.3 fps | 235 ms | 33.1 fps | 154 ms |
+| 550 | | | 31.1 fps | 202 ms |
+
+No requests failed, except 52 at 500 players on one server, which is twice what it can take.
+
+- **Auto scaling:** with 250 to 500 players on one server, AWS added the second about 3 minutes after the CPU passed 50%. Games stay on the server they started on, so only new games use it.
+- **Servers in the same data centre are 0.5 ms apart** (one round trip), so playing a game that runs on another server isn't noticeable.
+- **What 1,000 players would take, by calculation, not tested:** four to five of these servers, and a bigger entrance. The small server that all traffic passes through used 48% of its CPU at 450 players, so it would be full at about 900. The account's current AWS limits allow two extra servers.
+
 ### Database
 
 Measured with 100,000 players, 20,000 games and 1 million game events, on PostgreSQL 16 limited to two threads of a desktop CPU (Ryzen 5 7600X) and 1 GB of memory. "Typical" is the median and "slowest 1%" the 99th percentile with one client; the last column is with 20 clients at once.
@@ -404,7 +424,6 @@ LOAD_URL=http://localhost:8080 LOAD_PLAYERS=50,100,200 \
 
 - An offline page for when the server is down
 - Turn a guest into a full account, delete an account, change a name
-- More than one server on AWS
 
 The full working list is in [CLAUDE.md](CLAUDE.md#roadmap).
 
