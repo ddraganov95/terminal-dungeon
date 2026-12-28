@@ -288,7 +288,7 @@ flowchart LR
     G & S1 & S2 --> DB[(PostgreSQL)]
 ```
 
-- Players keep the same address. Caddy looks up a private name that exists only while the extra servers are ready.
+- Players keep the same address. Caddy checks every 2 seconds whether the load balancer answers. If it does, players go there, otherwise to the small server.
 - The extra servers are [Spot instances](https://aws.amazon.com/ec2/spot/), spare capacity at a fraction of the price.
 - A timer inside AWS deletes everything after the chosen number of hours, and tries again every 15 minutes until it is gone. Games on the extra servers are saved and end.
 - All traffic still enters through the small server, so it stays a single point of failure.

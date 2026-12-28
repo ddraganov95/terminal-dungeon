@@ -3,7 +3,7 @@ Description: Terminal Dungeon - extra game servers behind a load balancer, for a
 
 # Started and stopped with the "Scale" workflow on GitHub. It holds no data and
 # deletes itself at StopAt. The live server (infra/aws.yaml) keeps running; its
-# Caddy sends players here while game.terminal-dungeon.internal exists.
+# Caddy sends players here while game.terminal-dungeon.internal answers.
 
 Parameters:
   Sha:
