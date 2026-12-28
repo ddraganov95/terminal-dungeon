@@ -344,7 +344,7 @@ func redirectToLoginPage(w http.ResponseWriter, r *http.Request, message string)
 }
 
 func requestScheme(r *http.Request) string {
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" || r.Header.Get("Forwarded") == "proto=https" {
 		return "https"
 	}
 	return "http"

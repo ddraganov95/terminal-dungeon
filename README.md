@@ -271,7 +271,28 @@ volumes:
 
 The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, with Caddy in front for HTTPS and PostgreSQL on Amazon RDS.
 
-> **Why only one server?** The game can run on several servers at once ([how](#running-more-than-one-instance)), but the live site runs on the AWS free tier, where a load balancer and extra servers would use up the credits within weeks. So one small server is always on, to keep the cost down.
+> **Why only one server?** The game can run on several servers at once ([how](#running-more-than-one-instance)), but the live site runs on the AWS free tier, where a load balancer and extra servers would use up the credits within weeks. So one small server is always on, to keep the cost down, and the bigger setup below is started only when it is needed.
+
+### More servers on demand
+
+`infra/scale.yaml` adds a load balancer and one or two bigger servers for a few hours. The **Scale** workflow on GitHub starts and stops it.
+
+```mermaid
+flowchart LR
+    B[Browser] -- HTTPS --> C[Caddy on the<br/>small server]
+    C -- extra servers off --> G[Game on the<br/>small server]
+    C -- extra servers on --> LB[Load balancer]
+    LB --> S1[Bigger server 1]
+    LB --> S2[Bigger server 2<br/>added when CPU passes 50%]
+    G & S1 & S2 --> DB[(PostgreSQL)]
+```
+
+- Players keep the same address. Caddy looks up a private name that exists only while the extra servers are ready.
+- The extra servers are [Spot instances](https://aws.amazon.com/ec2/spot/), spare capacity at a fraction of the price.
+- A timer inside AWS deletes everything after the chosen number of hours, and tries again every 15 minutes until it is gone. Games on the extra servers are saved and end.
+- All traffic still enters through the small server, so it stays a single point of failure.
+
+### The live server
 
 - `infra/aws.yaml` is the CloudFormation template: server, fixed IP, firewall, database, accounts and permissions.
 - `compose.prod.yaml` is what runs on the server.

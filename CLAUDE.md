@@ -34,6 +34,7 @@ RUN_CLAUDE_EVAL=1 go test -count=1 -v -run AnnouncementEval ./internal/server   
 - `internal/safe` panic-recovering goroutine helpers
 - `internal/testutil` test DB helper (`pgtest`), `KnownBug` marker
 - `test/integration` end-to-end tests (build tag `integration`)
+- `infra/scale.yaml` extra servers for a few hours, started by `.github/workflows/scale.yml`. They cost money: ask before starting them. It uses exported values of `infra/aws.yaml`.
 - `infra/aws.yaml` CloudFormation for the live server; `compose.prod.yaml` runs on it. Merging deploys the game but does not apply the template. All live data is in the RDS `Database`.
 - `web/` plain HTML/CSS/JS client, no build step (has its own CLAUDE.md)
 
@@ -99,7 +100,7 @@ Done one part at a time, each with its own plan and PR. Don't start an item unas
 
 - An offline page for when the server is down: CloudFront in front of the site, showing a page from S3. The lobby redirects to `/offline.html`, which doesn't exist.
 - Login follow-ups: limit how many guests or logins one address can create; turn a guest into a full account; delete my account; change my name; send login emails through Amazon SES if Cognito's daily cap is reached.
-- More than one server on AWS, started on demand: `infra/scale.yaml` with a private load balancer and auto scaling, then a load test for the README.
+- Load test with the extra servers (`infra/scale.yaml`) running, and its numbers in the README.
 - Drop the trigger `trg_02_notify_achievement_earned` and its function in a new migration. Nothing listens to `achievement_unlocked` any more; the version before this one still did.
 
 ## Gotchas
