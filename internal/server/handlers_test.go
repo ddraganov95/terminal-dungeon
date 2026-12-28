@@ -24,20 +24,18 @@ import (
 // Pure helpers (no DB)
 // ---------------------------------------------------------------------------
 
-func TestBuildGamePageURL(t *testing.T) {
-	s := &Server{}
-	id := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+func TestRequestScheme(t *testing.T) {
 	r := httptest.NewRequest("POST", "/", nil)
-	if got := s.BuildGamePageURL(r, "h:1", id); got != "http://h:1/game.html?gameId="+id.String() {
+	if got := requestScheme(r); got != "http" {
 		t.Errorf("plain: %s", got)
 	}
 	r.Header.Set("X-Forwarded-Proto", "https")
-	if got := s.BuildGamePageURL(r, "h:1", id); !strings.HasPrefix(got, "https://") {
+	if got := requestScheme(r); got != "https" {
 		t.Errorf("forwarded https: %s", got)
 	}
 	r2 := httptest.NewRequest("POST", "/", nil)
 	r2.TLS = &tls.ConnectionState{}
-	if got := s.BuildGamePageURL(r2, "h:1", id); !strings.HasPrefix(got, "https://") {
+	if got := requestScheme(r2); got != "https" {
 		t.Errorf("tls: %s", got)
 	}
 }
@@ -154,7 +152,7 @@ func TestCreateGame(t *testing.T) {
 	}
 	gr := decode[GameResponse](t, resp)
 	id := uuid.MustParse(gr.GameID)
-	if !strings.Contains(gr.RedirectURL, env.srv.buildServerHost()) || !strings.Contains(gr.RedirectURL, id.String()) {
+	if gr.RedirectURL != "/game.html?gameId="+id.String() {
 		t.Errorf("redirect %q", gr.RedirectURL)
 	}
 	if _, ok := env.game(id); !ok {
@@ -166,8 +164,8 @@ func TestCreateGame(t *testing.T) {
 	if sess != id {
 		t.Errorf("playerSessions[alice]=%v want %v", sess, id)
 	}
-	host, err := env.db.FetchGameHostByGameId(context.Background(), id)
-	if err != nil || host != env.srv.buildServerHost() {
+	host, err := env.db.FetchActiveGameHost(context.Background(), id)
+	if err != nil || host != env.srv.address() {
 		t.Errorf("db host=%q err=%v", host, err)
 	}
 }
@@ -201,20 +199,45 @@ func TestJoinGame(t *testing.T) {
 	}
 }
 
-func TestJoinGameHostedElsewhereRedirects(t *testing.T) {
+// The row of a crashed server's game stays active.
+func TestJoinGameOnUnreachableServer(t *testing.T) {
 	env := newTestEnv(t)
 	bob := env.newClient("bob")
 	remote := uuid.NewV7()
-	if err := env.db.InsertNewGame(context.Background(), remote, "other-host:9999"); err != nil {
+	if err := env.db.InsertNewGame(context.Background(), remote, "127.0.0.1:1"); err != nil {
 		t.Fatal(err)
 	}
-	resp := bob.join(remote)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d", resp.StatusCode)
+	if resp := bob.join(remote); resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status %d, want 502", resp.StatusCode)
 	}
-	gr := decode[GameResponse](t, resp)
-	if !strings.Contains(gr.RedirectURL, "other-host:9999") {
-		t.Fatalf("redirect %q should point to the hosting server", gr.RedirectURL)
+	if _, err := bob.dial("/ws"); err == nil {
+		t.Fatal("websocket upgrade succeeded for a game on an unreachable server")
+	}
+}
+
+// Two servers that each think the other has the game must not pass a request
+// back and forth.
+func TestForwardedRequestIsNotForwardedAgain(t *testing.T) {
+	env1 := newTestEnv(t)
+	env2 := newTestEnvOnDB(t, env1.db)
+	gone := uuid.NewV7()
+	if err := env1.db.InsertNewGame(context.Background(), gone, env2.srv.address()); err != nil {
+		t.Fatal(err)
+	}
+	env2.srv.serverConfig.Port = "1" // env2 no longer recognises its own address
+	if resp := env1.newClient("bob").join(gone); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestJoinEndedGame(t *testing.T) {
+	env := newTestEnv(t)
+	alice, bob := env.newClient("alice"), env.newClient("bob")
+	id := alice.createGame()
+	g, _ := env.game(id)
+	g.Destroy(game.DestroyReasonIdleCheck)
+	if resp := bob.join(id); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("ended game: %d want 404", resp.StatusCode)
 	}
 }
 
@@ -222,7 +245,7 @@ func TestJoinGameInDBButNotActive(t *testing.T) {
 	env := newTestEnv(t)
 	bob := env.newClient("bob")
 	stale := uuid.NewV7()
-	env.db.InsertNewGame(context.Background(), stale, env.srv.buildServerHost())
+	env.db.InsertNewGame(context.Background(), stale, env.srv.address())
 	if resp := bob.join(stale); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("stale game: %d want 404", resp.StatusCode)
 	}

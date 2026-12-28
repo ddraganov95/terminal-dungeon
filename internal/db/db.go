@@ -69,14 +69,16 @@ func (db *Database) Close() { db.pool.Close() }
 
 func LoadConfig() DBConfig {
 	return DBConfig{
-		Host:           GetEnv("DB_HOST", "localhost"),
-		Port:           GetEnv("DB_PORT", "5432"),
-		User:           GetEnv("DB_USER", "dungeon_admin"),
-		Password:       GetEnv("DB_PASSWORD", "secretpassword123"),
-		DBName:         GetEnv("DB_NAME", "terminal_dungeon"),
-		SSLMode:        GetEnv("DB_SSLMODE", "disable"),
-		MaxOpenConn:    25,
-		MinIdleConn:    10,
+		Host:     GetEnv("DB_HOST", "localhost"),
+		Port:     GetEnv("DB_PORT", "5432"),
+		User:     GetEnv("DB_USER", "dungeon_admin"),
+		Password: GetEnv("DB_PASSWORD", "secretpassword123"),
+		DBName:   GetEnv("DB_NAME", "terminal_dungeon"),
+		SSLMode:  GetEnv("DB_SSLMODE", "disable"),
+		// Several servers share one small database, which allows about 80
+		// connections in total.
+		MaxOpenConn:    10,
+		MinIdleConn:    2,
 		MaxConnLifeMin: 5 * time.Minute,
 	}
 }

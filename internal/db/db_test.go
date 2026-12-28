@@ -662,7 +662,7 @@ func TestInsertAndFetchGame(t *testing.T) {
 	if err := d.InsertNewGame(ctx, gid, "other:1"); err != nil {
 		t.Fatalf("duplicate insert should be a no-op: %v", err)
 	}
-	host, err := d.FetchGameHostByGameId(ctx, gid)
+	host, err := d.FetchActiveGameHost(ctx, gid)
 	if err != nil || host != "localhost:8080" {
 		t.Fatalf("host=%q err=%v", host, err)
 	}
@@ -671,7 +671,7 @@ func TestInsertAndFetchGame(t *testing.T) {
 	if statsRows != 1 {
 		t.Fatalf("games_stats rows=%d want 1 (trigger)", statsRows)
 	}
-	if _, err := d.FetchGameHostByGameId(ctx, uuid.New()); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := d.FetchActiveGameHost(ctx, uuid.New()); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("missing game: err=%v want ErrNoRows", err)
 	}
 }

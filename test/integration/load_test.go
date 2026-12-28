@@ -180,7 +180,7 @@ func playOneGame(host, guest *loadPlayer, stop <-chan struct{}) error {
 				return countingConn{conn, &p.received}, err
 			},
 		}
-		conn, _, err := dialer.Dial("ws"+strings.TrimPrefix(p.url, "http")+"/ws", nil)
+		conn, _, err := dialer.Dial("ws"+strings.TrimPrefix(p.url, "http")+"/ws?game_id="+created.GameID, nil)
 		if err != nil {
 			return err
 		}

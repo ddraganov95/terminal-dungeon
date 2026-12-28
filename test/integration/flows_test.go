@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -98,52 +97,57 @@ func TestTwoPlayersChat(t *testing.T) {
 	}
 }
 
-// An achievement unlocked in the DB is announced to the lobby through
-// NOTIFY -> listener -> broadcast.
-func TestAchievementAnnouncementReachesLobby(t *testing.T) {
-	d := openDB(t)
-	n := startNode(t, d)
-	alice := n.login("alice")
-	lobby := alice.dial("/ws/global-chat")
-	time.Sleep(300 * time.Millisecond)
-
-	var userID, achID string
-	ctx := context.Background()
-	d.Pool().QueryRow(ctx, "SELECT user_id FROM users WHERE player_id='alice'").Scan(&userID)
-	d.Pool().QueryRow(ctx, "SELECT achievement_id FROM achievements WHERE code='gbl_slr_aprntc'").Scan(&achID)
-	if _, err := d.Pool().Exec(ctx, "SELECT player_achievement_unlock($1,$2)", userID, achID); err != nil {
-		t.Fatal(err)
-	}
-	lobby.waitFor(t, "achievement announcement", func(m string) bool {
-		return strings.HasPrefix(m, "[Achievement]: ") && strings.Contains(m, "alice") && strings.Contains(m, "Goblin Slayer Apprentice")
-	})
-}
-
-// Two servers share one DB. Joining a game hosted on the other server
-// returns a redirect to that server, where the join then succeeds.
-func TestMultiServerRouting(t *testing.T) {
+// Two servers share one DB. A player on one server joins and plays a game that
+// runs on the other, without leaving the address they are on.
+func TestPlayGameOnOtherServer(t *testing.T) {
 	d := openDB(t)
 	s1 := startNode(t, d)
 	s2 := startNode(t, d)
 
 	alice := s1.login("alice")
 	gr := alice.createGame()
-	alice.dial("/ws").waitFor(t, "alice frame", isFrame)
+	aliceWS := alice.dial("/ws")
+	aliceWS.waitFor(t, "alice frame", isFrame)
 
-	bobOn2 := s2.login("bob")
-	code, redirect := bobOn2.join(gr.GameID)
+	bob := s2.login("bob")
+	code, joined := bob.join(gr.GameID)
 	if code != http.StatusOK {
 		t.Fatalf("join via s2: %d", code)
 	}
-	if hostOf(redirect.RedirectURL) != hostOf(s1.ts.URL) {
-		t.Fatalf("redirect %q should point to s1 (%s)", redirect.RedirectURL, s1.ts.URL)
+	if want := "/game.html?gameId=" + gr.GameID; joined.RedirectURL != want {
+		t.Fatalf("redirect %q, want %q", joined.RedirectURL, want)
 	}
+	bobWS := bob.dial("/ws")
+	bobWS.waitFor(t, "bob frame", frameContains(gr.GameID))
 
-	bobOn1 := s1.login("bob")
-	if code, _ := bobOn1.join(gr.GameID); code != http.StatusOK {
-		t.Fatalf("join on s1: %d", code)
+	bobWS.typeText(t, "\r/1 hi from s2\r")
+	aliceWS.waitFor(t, "bob's chat in alice's game", frameContains("hi from s2"))
+	bobWS.key(t, "q")
+	bobWS.waitFor(t, "bob's session summary", jsonType("session_summary"))
+}
+
+// A player has one game across all servers: the newest connection wins.
+func TestNewestGameWinsAcrossServers(t *testing.T) {
+	d := openDB(t)
+	s1 := startNode(t, d)
+	s2 := startNode(t, d)
+	time.Sleep(300 * time.Millisecond) // the listeners connect asynchronously
+
+	on1 := s1.login("alice")
+	on1.createGame()
+	old := on1.dial("/ws")
+	old.waitFor(t, "frame on s1", isFrame)
+
+	on2 := s2.login("alice")
+	on2.createGame()
+	newest := on2.dial("/ws")
+	newest.waitFor(t, "frame on s2", isFrame)
+	old.waitClosed(t, "the older connection to close")
+	time.Sleep(300 * time.Millisecond)
+	for len(newest.msgs) > 0 {
+		<-newest.msgs
 	}
-	bobOn1.dial("/ws").waitFor(t, "bob frame on s1", isFrame)
+	newest.waitFor(t, "new frames on s2", isFrame)
 }
 
 // Shutting the server down (Ctrl+C) stops HTTP and the DB listener without

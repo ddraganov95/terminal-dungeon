@@ -101,6 +101,7 @@ type client struct {
 	http     *http.Client
 	playerID string
 	userID   uuid.UUID
+	gameID   string // the last game created or joined
 }
 
 // newClient is a browser logged in as playerID, who is created if missing.
@@ -154,11 +155,13 @@ func (c *client) createGame() uuid.UUID {
 		c.env.t.Fatalf("create game: %d %s", resp.StatusCode, b)
 	}
 	gr := decode[GameResponse](c.env.t, resp)
+	c.gameID = gr.GameID
 	return uuid.MustParse(gr.GameID)
 }
 
 func (c *client) join(id uuid.UUID) *http.Response {
 	c.env.t.Helper()
+	c.gameID = id.String()
 	return c.do("POST", "/api/games/"+id.String()+"/join", "")
 }
 
@@ -172,8 +175,12 @@ type wsConn struct {
 	readErr error
 }
 
+// dial opens a websocket. "/ws" connects to the client's last game.
 func (c *client) dial(path string) (*wsConn, error) {
 	c.env.t.Helper()
+	if path == "/ws" {
+		path += "?game_id=" + c.gameID
+	}
 	wsURL := "ws" + strings.TrimPrefix(c.env.ts.URL, "http") + path
 	d := websocket.Dialer{Jar: c.http.Jar, HandshakeTimeout: 5 * time.Second}
 	conn, _, err := d.Dial(wsURL, nil)

@@ -97,11 +97,10 @@ Before calling a change finished:
 
 Done one part at a time, each with its own plan and PR. Don't start an item unasked. Remove it from the list when it is done.
 
-- Fix joining a game on another server: `HandleWebSocket` ignores the `game_id` it is sent, so a redirected player has no session there and lands back in the lobby.
-- Left over from PR #8: a player can have sessions on two servers at once.
 - An offline page for when the server is down: CloudFront in front of the site, showing a page from S3. The lobby redirects to `/offline.html`, which doesn't exist.
 - Login follow-ups: limit how many guests or logins one address can create; turn a guest into a full account; delete my account; change my name; send login emails through Amazon SES if Cognito's daily cap is reached.
-- More than one server on AWS (load balancer, auto scaling). Servers pass game connections to each other instead of redirecting players, and a player has one active game across all servers (the newest wins).
+- More than one server on AWS, started on demand: `infra/scale.yaml` with a private load balancer and auto scaling, then a load test for the README.
+- Drop the trigger `trg_02_notify_achievement_earned` and its function in a new migration. Nothing listens to `achievement_unlocked` any more; the version before this one still did.
 
 ## Gotchas
 
