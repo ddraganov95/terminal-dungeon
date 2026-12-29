@@ -36,6 +36,7 @@ RUN_CLAUDE_EVAL=1 go test -count=1 -v -run AnnouncementEval ./internal/server   
 - `test/integration` end-to-end tests (build tag `integration`)
 - `infra/scale.yaml` extra servers for a few hours, started by `.github/workflows/scale.yml`. They cost money: ask before starting them. It uses exported values of `infra/aws.yaml`.
 - `infra/aws.yaml` CloudFormation for the live server; `compose.prod.yaml` runs on it. Merging deploys the game but does not apply the template. All live data is in the RDS `Database`.
+- `docs/adr/` decision records: why something was built this way and what was turned down. Add one for a new big decision, as short as the others. Reasons of cost belong there, not in the README.
 - `web/` plain HTML/CSS/JS client, no build step (has its own CLAUDE.md)
 
 ## Conventions
