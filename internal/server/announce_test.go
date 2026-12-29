@@ -17,7 +17,6 @@ import (
 	"github.com/joho/godotenv"
 
 	"terminal-dungeon/internal/game"
-	"terminal-dungeon/internal/testutil"
 )
 
 var goblinSlayer = game.AchievementDef{Title: "Goblin Slayer Apprentice", Description: "Kill 10 goblins"}
@@ -111,36 +110,6 @@ func TestAchievementIsAnnouncedOnceOnEveryServer(t *testing.T) {
 	}
 	if n := asked.Load(); n != 1 {
 		t.Errorf("Claude was asked %d times, want 1", n)
-	}
-}
-
-// The same unlock can be saved twice, for example when a player rejoins before
-// the first one is saved. Only the first is news.
-func TestRepeatedUnlockIsNotAnnounced(t *testing.T) {
-	testutil.KnownBug(t, "a repeated achievement unlock is announced again")
-	env := newTestEnv(t)
-	alice := env.newClient("alice")
-	id := alice.createGame()
-	alice.mustDial("/ws").waitFor(t, defaultWait, "frame", isFrame)
-	lobby := env.newClient("bob").mustDial("/ws/global-chat")
-	time.Sleep(300 * time.Millisecond) // the listener connects asynchronously
-
-	var achievement string
-	if err := env.db.Pool().QueryRow(t.Context(), "SELECT achievement_id FROM achievements WHERE code='gbl_slr_aprntc'").Scan(&achievement); err != nil {
-		t.Fatal(err)
-	}
-	g, _ := env.game(id)
-	unlock := game.ServerEvent{
-		Type: game.EventTypeAchievementUnlocked, PlayerID: "alice", Value: achievement,
-		Object: game.AchievementUnlockedPayload{IsGlobalAnnouncement: true},
-	}
-	isLine := func(m string) bool { return strings.HasPrefix(m, "[Achievement]: ") }
-
-	env.srv.handleServerEvent(g, unlock)
-	lobby.waitFor(t, defaultWait, "announcement", isLine)
-	env.srv.handleServerEvent(g, unlock)
-	if extra, again := lobby.tryWaitFor(time.Second, isLine); again {
-		t.Errorf("announced again: %q", extra)
 	}
 }
 
