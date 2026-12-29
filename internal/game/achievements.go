@@ -60,6 +60,7 @@ type AchievementDef struct {
 	Title                string
 	Description          string
 	Groups               map[int]uint64 // each group's requirements as a bit mask
+	SameGame             map[int]uint64 // the "game:" ones: always met, but their group starts again in every game
 	MaxProgress          map[string]int64
 	IsGlobalAnnouncement bool
 }
@@ -84,6 +85,7 @@ func BuildAchievementCatalog(defs []AchCatalogDTO) (*AchievementCatalog, error) 
 			Description:          def.Description,
 			IsGlobalAnnouncement: def.IsGlobalAnnouncement,
 			Groups:               make(map[int]uint64),
+			SameGame:             make(map[int]uint64),
 			MaxProgress:          make(map[string]int64),
 		}
 
@@ -106,6 +108,9 @@ func BuildAchievementCatalog(defs []AchCatalogDTO) (*AchievementCatalog, error) 
 				TargetValue:   req.TargetValue,
 			})
 			achDef.Groups[groupID] |= 1 << bitIndex
+			if strings.HasPrefix(req.ReqType, "game:") {
+				achDef.SameGame[groupID] |= 1 << bitIndex
+			}
 			groupBitCounters[groupID]++
 		}
 
@@ -159,16 +164,19 @@ func (e *AchievementEngine) LoadPlayerAchievements(playerID string, states []Ach
 		if !exists {
 			continue
 		}
-		counts, masks := make(map[string]int64), make(map[int]uint64)
+		counts, masks := make(map[string]int64), maps.Clone(achDef.SameGame)
 		p.Counts[achDef.ID], p.GroupMasks[achDef.ID] = counts, masks
 		if dto.IsUnlocked {
 			p.Unlocked[achDef.ID] = true
 			continue
 		}
 		for key, count := range dto.Progress {
-			counts[key] = count
 			var groupID, bitIndex int
 			fmt.Sscanf(key, "%d:%d", &groupID, &bitIndex)
+			if achDef.SameGame[groupID] != 0 {
+				continue // from an earlier game
+			}
+			counts[key] = count
 			if target, ok := achDef.MaxProgress[key]; ok && count >= target {
 				masks[groupID] |= 1 << bitIndex
 			}
@@ -210,19 +218,17 @@ func (e *AchievementEngine) applyProgress(playerID string, target AchReqTarget, 
 	}
 	counts, masks := p.Counts[def.ID], p.GroupMasks[def.ID]
 	if counts == nil { // it was not in the database when the player joined
-		counts, masks = make(map[string]int64), make(map[int]uint64)
+		counts, masks = make(map[string]int64), maps.Clone(def.SameGame)
 		p.Counts[def.ID], p.GroupMasks[def.ID] = counts, masks
 	}
 	reqKey := fmt.Sprintf("%d:%d", target.GroupID, target.BitIndex)
 
-	met := true
-	isTime, isGame := strings.HasPrefix(eventKey, "time:"), strings.HasPrefix(eventKey, "game:")
-	switch {
-	case isTime:
+	var met bool
+	isTime := strings.HasPrefix(eventKey, "time:")
+	if isTime {
 		counts[reqKey] = amount
 		met = amount <= target.TargetValue
-	case isGame: // being there is enough
-	default:
+	} else {
 		counts[reqKey] += amount
 		met = counts[reqKey] >= target.TargetValue
 		slog.Debug("achievement progress", "player_id", playerID, "achievement", def.Code,
@@ -235,8 +241,8 @@ func (e *AchievementEngine) applyProgress(playerID string, target AchReqTarget, 
 			return true
 		}
 	}
-	if isTime || isGame { // the level or game is over, so the group starts again
-		masks[target.GroupID] = 0
+	if isTime { // the level is over, so the group starts again
+		masks[target.GroupID] = def.SameGame[target.GroupID]
 		groupPrefix := fmt.Sprintf("%d:", target.GroupID)
 		maps.DeleteFunc(counts, func(key string, _ int64) bool { return strings.HasPrefix(key, groupPrefix) })
 		slog.Debug("achievement group reset", "achievement", def.Code, "group", target.GroupID, "event", eventKey)

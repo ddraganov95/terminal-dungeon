@@ -14,7 +14,7 @@ var (
 	achAnd     = uuid.MustParse("00000000-0000-0000-0000-000000000003") // 1 goblin AND 1 archer
 	achSpeed   = uuid.MustParse("00000000-0000-0000-0000-000000000004") // level in <= 60s
 	achGlobal  = uuid.MustParse("00000000-0000-0000-0000-000000000005") // kill an imp, announced globally
-	achGame    = uuid.MustParse("00000000-0000-0000-0000-000000000006") // game:default event
+	achGame    = uuid.MustParse("00000000-0000-0000-0000-000000000006") // kill 2 goblins in one game
 )
 
 func testCatalogDefs() []AchCatalogDTO {
@@ -27,7 +27,7 @@ func testCatalogDefs() []AchCatalogDTO {
 		{ID: achAnd, Code: "and", Title: "Goblin and archer", Requirements: []AchCatalogRequirement{req("kill:goblin", 1, 1), req("kill:archer", 1, 1)}},
 		{ID: achSpeed, Code: "speed", Title: "Speedrun", Requirements: []AchCatalogRequirement{req("time:level_speedrun", 60, 1)}},
 		{ID: achGlobal, Code: "glob", Title: "Imp slayer", IsGlobalAnnouncement: true, Requirements: []AchCatalogRequirement{req("kill:imp", 1, 1)}},
-		{ID: achGame, Code: "game", Title: "Played", Requirements: []AchCatalogRequirement{req("game:default", 0, 1)}},
+		{ID: achGame, Code: "game", Title: "Same game", Requirements: []AchCatalogRequirement{req("game:default", 0, 1), req("kill:goblin", 2, 1)}},
 	}
 }
 
@@ -76,8 +76,8 @@ func kill(e *AchievementEngine, kind string, players ...string) {
 
 func TestBuildAchievementCatalog(t *testing.T) {
 	c := testCatalog(t)
-	if n := len(c.InvertedIndex["kill:goblin"]); n != 3 {
-		t.Errorf("kill:goblin should map to 3 targets, got %d", n)
+	if n := len(c.InvertedIndex["kill:goblin"]); n != 4 {
+		t.Errorf("kill:goblin should map to 4 targets, got %d", n)
 	}
 	and := c.Defs[achAnd]
 	if and.Groups[1] != 0b11 {
@@ -166,12 +166,25 @@ func TestTimeAchievement(t *testing.T) {
 	}
 }
 
-func TestGameEventAchievement(t *testing.T) {
+// It used to unlock only when the game ended or sat idle between levels, and
+// kills saved from earlier games counted too.
+func TestSameGameAchievement(t *testing.T) {
 	e, sc := newTestEngine(t)
-	e.LoadPlayerAchievements("alice", freshStates(testCatalog(t)))
-	e.PublishEvent(AchievementEvent{PlayerIDs: []string{"alice"}, Key: "GAME:default"})
+	states := freshStates(testCatalog(t))
+	for i := range states {
+		if states[i].AchievementID == achGame {
+			states[i].Progress["1:1"] = 1 // a kill from an earlier game
+		}
+	}
+	e.LoadPlayerAchievements("alice", states)
+
+	kill(e, "goblin", "alice")
+	if got := unlocks(sc); got[achGame.String()] != 0 {
+		t.Fatal("a kill from an earlier game counted")
+	}
+	kill(e, "goblin", "alice")
 	if got := unlocks(sc); got[achGame.String()] != 1 {
-		t.Fatalf("game:default should unlock, got %v", got)
+		t.Fatalf("should unlock on the second kill in this game, got %v", got)
 	}
 }
 

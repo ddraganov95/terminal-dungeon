@@ -146,6 +146,7 @@ flowchart LR
 - Achievements are data, not code. Each one is a row whose JSONB requirements look like `{"group_id": 1, "req_type": "kill:goblin", "target_value": 10}`.
 - At startup the server loads the catalog and builds an inverted index from event key (`kill:goblin`, `TIME:level_speedrun`, …) to the requirements that event can advance.
 - Requirements in the same group must all be met (AND); meeting any one group unlocks the achievement (OR). For example, *Beginner Slayer* is "kill 10 goblins OR 1 archer", and *Speedy Goblin Slayer* is "clear a level in under 60 seconds AND kill 3 goblins". Progress within a group is a bitmask, so "is this group complete?" is a single integer comparison.
+- A `game:default` requirement makes its group start from zero in every game, as in *Goblin Hat Trick*: "kill 3 goblins in the same game".
 - Events are counted inside the game loop, so a save that follows always includes them.
 
 ### Announcements written by Claude

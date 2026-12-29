@@ -218,11 +218,6 @@ func (player *Player) InitKeybindings(playerKeybinds map[string]string) {
 }
 
 func (player *Player) QuitGame(game *Game) {
-	game.AchievementEngine.PublishEvent(AchievementEvent{
-		PlayerIDs: []string{player.GetID()},
-		Key:       "GAME:default",
-		Amount:    0,
-	})
 	game.CreateLog("Quitting Game...")
 	// Runs inside the game loop (which holds game.Mu and is the only reader
 	// of EventChan), so handle it directly: sending to EventChan from here

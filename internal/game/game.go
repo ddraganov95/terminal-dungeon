@@ -176,11 +176,6 @@ func (game *Game) IdleTick() bool {
 		p.AFKMinutes++
 		slog.Debug("player afk", "game_id", game.GameId, "player_id", p.GetID(), "minutes", p.AFKMinutes)
 		if p.AFKMinutes >= PlayerAllowedAFKMins {
-			game.AchievementEngine.PublishEvent(AchievementEvent{
-				PlayerIDs: game.GetActiveAndAlivePlayerID(),
-				Key:       "GAME:default",
-				Amount:    0,
-			})
 			game.HandlePlayerDisconnect(p.GetID(), DisconnectReasonAFKTimeout)
 		}
 	}
@@ -188,11 +183,6 @@ func (game *Game) IdleTick() bool {
 		game.EmptyMinutes++
 		slog.Debug("game empty", "game_id", game.GameId, "minutes", game.EmptyMinutes)
 		game.CreateLog("[SERVER] Game ending in %d minute(s)", StopGameAfterIdleMinutes-game.EmptyMinutes)
-		game.AchievementEngine.PublishEvent(AchievementEvent{
-			PlayerIDs: game.GetActiveAndAlivePlayerID(),
-			Key:       "GAME:default",
-			Amount:    0,
-		})
 		if game.EmptyMinutes >= StopGameAfterIdleMinutes {
 			slog.Info("idle threshold reached, shutting down game", "game_id", game.GameId)
 			return true
