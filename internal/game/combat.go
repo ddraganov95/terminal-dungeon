@@ -48,6 +48,7 @@ const (
 	AttackBasic = iota
 	AttackArrow
 	AttackSpell
+	AttackCone
 	AttackOrb
 )
 const (
@@ -81,6 +82,13 @@ func InitAttacks() {
 			RequiredLevel: 15,
 			Damage:        Damage{Value: SpellAttackBaseDamage, Type: SpellDamage},
 		},
+		AttackCone: {
+			Name:          "Cone",
+			Range:         ConeAttackRange,
+			Execute:       coneAttack,
+			RequiredLevel: 25,
+			Damage:        Damage{Value: SpellAttackBaseDamage, Type: SpellDamage},
+		},
 		AttackOrb: {
 			Name:          "Orb",
 			Range:         SpellAttackBaseRange,
@@ -102,6 +110,36 @@ func meleeAttack(game *Game, attacker Attacker) {
 	dir := attacker.GetDirection()
 	if target, exists := game.Level.GetAttackableAt(attacker.GetPosition().Step(dir)); exists {
 		game.DealDamage(attacker, aim(attacker, GlobalAttacks[AttackBasic], dir), target)
+	}
+}
+
+// coneAttack hits everyone in a cone in front of the attacker. It spreads row by
+// row from the tile in front, so a wall also protects what is behind it.
+func coneAttack(game *Game, attacker Attacker) {
+	forward := attacker.GetDirection()
+	attack := aim(attacker, GlobalAttacks[AttackCone], forward)
+	left, right := Direction{X: forward.Y, Y: -forward.X}, Direction{X: -forward.Y, Y: forward.X}
+
+	row := []Position{attacker.GetPosition().Step(forward)}
+	for range attack.Range {
+		var next []Position
+		for _, pos := range row {
+			if target, exists := game.Level.GetAttackableAt(pos); exists {
+				game.DealDamage(attacker, attack, target)
+			} else if game.Level.IsBlocked(pos) {
+				continue
+			}
+			id := fmt.Sprintf("%s_cone_%d_%d", attacker.GetID(), pos.X, pos.Y)
+			game.Level.AddEffect(CreateHitEffect(id, pos, 10))
+
+			ahead := pos.Step(forward)
+			for _, tile := range []Position{ahead.Step(left), ahead, ahead.Step(right)} {
+				if !slices.Contains(next, tile) {
+					next = append(next, tile)
+				}
+			}
+		}
+		row = next
 	}
 }
 
