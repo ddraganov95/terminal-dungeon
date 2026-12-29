@@ -154,8 +154,8 @@ func (enemy *Enemy) Update(game *Game) {
 	if enemy.CurrentMovementSpeed > 0 {
 		return
 	}
-	//If we are in range no need to try to move. Half the range to account for diagonal + don't actually need to be full max range all the time. Add 1 to account for basic attack
-	if _, inRange := GetPlayerInRange(attack.Range/2+1, enemy, game); inRange {
+	//If we are in range no need to try to move. Half the range, because diagonal steps use up twice as much.
+	if _, inRange := GetPlayerInRange(max(1, attack.Range/2), enemy, game); inRange {
 		return
 	}
 	//Try to move normally. If it fails, try to side-step!

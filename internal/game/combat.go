@@ -70,14 +70,14 @@ func InitAttacks() {
 		AttackArrow: {
 			Name:          "Arrow",
 			Range:         ArrowAttackBaseRange,
-			Execute:       rangedAttack(ProjectileArrow),
+			Execute:       rangedAttack(AttackArrow, ProjectileArrow),
 			RequiredLevel: 3,
 			Damage:        Damage{Value: ArrowAttackBaseDamage, Type: ArrowDamage},
 		},
 		AttackSpell: {
 			Name:          "Spell",
 			Range:         SpellAttackBaseRange,
-			Execute:       rangedAttack(ProjectileSpell),
+			Execute:       rangedAttack(AttackSpell, ProjectileSpell),
 			RequiredLevel: 15,
 			Damage:        Damage{Value: SpellAttackBaseDamage, Type: SpellDamage},
 		},
@@ -105,9 +105,9 @@ func meleeAttack(game *Game, attacker Attacker) {
 	}
 }
 
-func rangedAttack(style int) func(game *Game, attacker Attacker) {
+func rangedAttack(base, style int) func(game *Game, attacker Attacker) {
 	return func(game *Game, attacker Attacker) {
-		attack := aim(attacker, GlobalAttacks[AttackArrow], attacker.GetDirection())
+		attack := aim(attacker, GlobalAttacks[base], attacker.GetDirection())
 		game.Level.AddProjectile(CreateProjectile(attacker, attack, style))
 	}
 }
