@@ -41,7 +41,8 @@ The Go server owns all game state. It simulates each game in its own goroutines,
   |---|---|---|
   | Basic | level 1 | Melee hit on the adjacent tile |
   | Arrow | level 3 | Ranged projectile |
-  | Spell | level 15 | Ranged projectile |
+  | Spell | level 15 | Ranged projectile with twice the damage of Arrow, but a little less range |
+  | Cone | level 25 | Hits every enemy in a short cone in front of the player; walls block it |
   | Orb | level 35 | A slow projectile that fires arrows sideways as it travels and bursts in all 8 directions when it ends |
 
 - **Levels and score.** Clearing every enemy ends the level and starts an intermission; any player still alive can start the next level. Each cleared level raises the score multiplier by 10%. The game is over when every player is dead.

@@ -1,6 +1,7 @@
 package game
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -55,7 +56,8 @@ func TestPlayerDamageToEnemy(t *testing.T) {
 	for attack, want := range map[int]int{
 		AttackBasic: 90,
 		AttackArrow: 30,
-		AttackSpell: 30,
+		AttackSpell: 60,
+		AttackCone:  60,
 		AttackOrb:   60 + 180, // the orb, then one of the arrows it bursts into
 	} {
 		t.Run(GlobalAttacks[attack].Name, func(t *testing.T) {
@@ -72,6 +74,41 @@ func TestPlayerDamageToEnemy(t *testing.T) {
 				t.Errorf("enemy lost %d health, want %d", got, want)
 			}
 		})
+	}
+}
+
+func TestConeHitsGroupButNotBehindWalls(t *testing.T) {
+	g := newTestGame(t)
+	p := addPlayerAt(t, g, "alice", Position{X: 10, Y: 10})
+	p.Direction = Direction{X: 1}
+	friend := addPlayerAt(t, g, "bob", Position{X: 12, Y: 10})
+	addWallAt(g, Position{X: 12, Y: 11})
+	addWallAt(g, Position{X: 13, Y: 11})
+	addWallAt(g, Position{X: 13, Y: 12})
+
+	enemies := map[Position]bool{ // position -> hit
+		{X: 11, Y: 10}: true,
+		{X: 13, Y: 10}: true,  // behind the friend
+		{X: 14, Y: 10}: true,  // behind another enemy
+		{X: 14, Y: 7}:  true,  // far corner
+		{X: 14, Y: 13}: false, // the other far corner, behind the walls
+		{X: 15, Y: 10}: false, // too far
+		{X: 11, Y: 9}:  false, // beside the first tile
+		{X: 9, Y: 10}:  false, // behind the player
+	}
+	for pos := range enemies {
+		addEnemyAt(g, fmt.Sprintf("%d_%d", pos.X, pos.Y), EnemyGoblin, pos)
+	}
+
+	GlobalAttacks[AttackCone].Execute(g, p)
+
+	for _, e := range g.Level.Enemies {
+		if hit := e.CurrentHealth < e.MaxHealth; hit != enemies[e.GetPosition()] {
+			t.Errorf("enemy at %v: hit=%v, want %v", e.GetPosition(), hit, !hit)
+		}
+	}
+	if friend.CurrentHealth != friend.MaxHealth {
+		t.Errorf("the cone hurt a teammate")
 	}
 }
 
@@ -298,6 +335,25 @@ func TestEnemyChasesPlayerInAggroRange(t *testing.T) {
 	far.Update(g)
 	if far.GetPosition() != start {
 		t.Errorf("enemy outside aggro range moved")
+	}
+}
+
+// Diagonal steps use up twice the range, so a ranged enemy has to stop close
+// enough for a diagonal shot to arrive.
+func TestRangedEnemyHitsStandingPlayerDiagonally(t *testing.T) {
+	for _, kind := range []EnemyType{EnemyArcher, EnemyImp} {
+		t.Run(kind.String(), func(t *testing.T) {
+			g := newTestGame(t)
+			p := addPlayerAt(t, g, "alice", Position{X: 5, Y: 5})
+			e := addEnemyAt(g, "e", kind, Position{X: 25, Y: 25})
+			for range 2000 {
+				g.UpdateGame()
+				if p.DamageTaken > 0 {
+					return
+				}
+			}
+			t.Errorf("no hit in 2000 ticks, enemy stopped at %v", e.GetPosition())
+		})
 	}
 }
 

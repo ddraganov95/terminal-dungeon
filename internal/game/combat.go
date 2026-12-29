@@ -48,6 +48,7 @@ const (
 	AttackBasic = iota
 	AttackArrow
 	AttackSpell
+	AttackCone
 	AttackOrb
 )
 const (
@@ -70,15 +71,22 @@ func InitAttacks() {
 		AttackArrow: {
 			Name:          "Arrow",
 			Range:         ArrowAttackBaseRange,
-			Execute:       rangedAttack(ProjectileArrow),
+			Execute:       rangedAttack(AttackArrow, ProjectileArrow),
 			RequiredLevel: 3,
 			Damage:        Damage{Value: ArrowAttackBaseDamage, Type: ArrowDamage},
 		},
 		AttackSpell: {
 			Name:          "Spell",
 			Range:         SpellAttackBaseRange,
-			Execute:       rangedAttack(ProjectileSpell),
+			Execute:       rangedAttack(AttackSpell, ProjectileSpell),
 			RequiredLevel: 15,
+			Damage:        Damage{Value: SpellAttackBaseDamage, Type: SpellDamage},
+		},
+		AttackCone: {
+			Name:          "Cone",
+			Range:         ConeAttackRange,
+			Execute:       coneAttack,
+			RequiredLevel: 25,
 			Damage:        Damage{Value: SpellAttackBaseDamage, Type: SpellDamage},
 		},
 		AttackOrb: {
@@ -105,9 +113,39 @@ func meleeAttack(game *Game, attacker Attacker) {
 	}
 }
 
-func rangedAttack(style int) func(game *Game, attacker Attacker) {
+// coneAttack hits everyone in a cone in front of the attacker. It spreads row by
+// row from the tile in front, so a wall also protects what is behind it.
+func coneAttack(game *Game, attacker Attacker) {
+	forward := attacker.GetDirection()
+	attack := aim(attacker, GlobalAttacks[AttackCone], forward)
+	left, right := Direction{X: forward.Y, Y: -forward.X}, Direction{X: -forward.Y, Y: forward.X}
+
+	row := []Position{attacker.GetPosition().Step(forward)}
+	for range attack.Range {
+		var next []Position
+		for _, pos := range row {
+			if target, exists := game.Level.GetAttackableAt(pos); exists {
+				game.DealDamage(attacker, attack, target)
+			} else if game.Level.IsBlocked(pos) {
+				continue
+			}
+			id := fmt.Sprintf("%s_cone_%d_%d", attacker.GetID(), pos.X, pos.Y)
+			game.Level.AddEffect(CreateHitEffect(id, pos, 10))
+
+			ahead := pos.Step(forward)
+			for _, tile := range []Position{ahead.Step(left), ahead, ahead.Step(right)} {
+				if !slices.Contains(next, tile) {
+					next = append(next, tile)
+				}
+			}
+		}
+		row = next
+	}
+}
+
+func rangedAttack(base, style int) func(game *Game, attacker Attacker) {
 	return func(game *Game, attacker Attacker) {
-		attack := aim(attacker, GlobalAttacks[AttackArrow], attacker.GetDirection())
+		attack := aim(attacker, GlobalAttacks[base], attacker.GetDirection())
 		game.Level.AddProjectile(CreateProjectile(attacker, attack, style))
 	}
 }

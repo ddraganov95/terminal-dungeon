@@ -58,6 +58,7 @@ const (
 	BasicAttackBaseRange               = 1
 	ArrowAttackBaseRange               = 30
 	SpellAttackBaseRange               = 25
+	ConeAttackRange                    = 4
 )
 
 // Level Constants
