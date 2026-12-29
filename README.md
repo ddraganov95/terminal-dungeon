@@ -89,6 +89,8 @@ Each player's keybinds are saved to their profile from the lobby's configuration
 
 ## Architecture
 
+Why it is built this way, including what was turned down and what it costs: [decision records](docs/adr/README.md).
+
 ```mermaid
 flowchart LR
     subgraph Browser
@@ -205,6 +207,7 @@ internal/testutil/   test database helper, known-bug marker
 test/integration/    end-to-end tests against real servers and Postgres
 web/                 browser client (login, lobby, game screen)
 infra/aws.yaml       CloudFormation template for the live server
+docs/adr/            decision records
 .github/workflows/   CI and deployment
 ```
 
@@ -273,7 +276,7 @@ volumes:
 
 The game runs at https://terminal-dungeon.duckdns.org on one small EC2 server, with Caddy in front for HTTPS and PostgreSQL on Amazon RDS.
 
-> **Why only one server?** The game can run on several servers at once ([how](#running-more-than-one-instance)), but the live site runs on the AWS free tier, where a load balancer and extra servers would use up the credits within weeks. So one small server is always on, to keep the cost down, and the bigger setup below is started only when it is needed.
+One small server is enough for normal days. A [bigger setup](#more-servers-on-demand) with a load balancer is started only when it is needed ([why](docs/adr/0009-bigger-servers-on-demand.md)).
 
 ### More servers on demand
 
