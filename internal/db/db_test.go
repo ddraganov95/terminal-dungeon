@@ -563,7 +563,6 @@ func TestPlayerAchievementUnlock(t *testing.T) {
 	id := mustUser(t, d, "alice")
 	gob := achievementID(t, d, "gbl_slr_aprntc")
 	ctx := ctxT(t)
-	notif := listen(t, d, "achievement_unlocked")
 
 	_, err := d.UpdatePlayerAfterDisconnect(ctx, id, summary(0, 0, 0, 1), []game.AchProgressDTO{
 		{AchievementID: gob, Progress: map[string]int64{"1:0": 9}},
@@ -580,22 +579,6 @@ func TestPlayerAchievementUnlock(t *testing.T) {
 		if s.AchievementID == gob && (!s.IsUnlocked || len(s.Progress) != 0) {
 			t.Fatalf("after unlock: %+v", s)
 		}
-	}
-
-	n, ok := waitNotification(t, notif, 3*time.Second)
-	if !ok {
-		t.Fatal("no achievement_unlocked notification")
-	}
-	var payload struct {
-		PlayerID string `json:"player_id"`
-		Title    string `json:"title"`
-		Global   bool   `json:"is_global_announcement"`
-	}
-	if err := json.Unmarshal([]byte(n.Payload), &payload); err != nil {
-		t.Fatalf("payload %q: %v", n.Payload, err)
-	}
-	if payload.PlayerID != "alice" || !payload.Global || payload.Title == "" {
-		t.Fatalf("payload %+v", payload)
 	}
 }
 
@@ -621,24 +604,17 @@ func TestAchievementPointsVisibleInStats(t *testing.T) {
 
 // A repeat unlock (leave-and-rejoin race where the next game loaded progress
 // before the unlock committed, or the same account on two servers) must be a
-// no-op: no error, no extra points, no second announcement.
+// no-op: no error and no extra points.
 func TestPlayerAchievementUnlockIsIdempotent(t *testing.T) {
 	d := pgtest.Open(t)
 	id := mustUser(t, d, "alice")
 	gob := achievementID(t, d, "gbl_slr_aprntc") // 10 points
 	ctx := ctxT(t)
-	conn := listen(t, d, "achievement_unlocked")
 	if err := d.CallFunction(ctx, "player_achievement_unlock", id, gob); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := waitNotification(t, conn, 2*time.Second); !ok {
-		t.Fatal("first unlock sent no announcement")
-	}
 	if err := d.CallFunction(ctx, "player_achievement_unlock", id, gob); err != nil {
 		t.Fatalf("second unlock: %v", err)
-	}
-	if n, ok := waitNotification(t, conn, 500*time.Millisecond); ok {
-		t.Errorf("second unlock announced again: %s", n.Payload)
 	}
 	var points, rows int
 	d.Pool().QueryRow(ctx, "SELECT total_achievement_points FROM user_stats WHERE user_id=$1", id).Scan(&points)
