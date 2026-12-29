@@ -1,4 +1,8 @@
 document.addEventListener('DOMContentLoaded', async () => {
+    // Every visit starts on this page, so the offline page is saved here.
+    navigator.serviceWorker?.register('/sw.js')
+        .catch((err) => console.error('Saving the offline page failed:', err));
+
     // Wipe the previous player's cache as soon as the login page opens
     localStorage.removeItem('user_stats');
     localStorage.removeItem('user_achievements');

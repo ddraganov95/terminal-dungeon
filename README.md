@@ -180,6 +180,9 @@ Some achievements are announced to everyone. Claude Haiku 5.5 writes a new line 
   5. Drain the DB write queue.
 
   A second signal kills the process immediately.
+- **Offline page.** On the first visit the browser saves a small page (`web/offline.html`, through the service worker `web/sw.js`) and shows it when the server doesn't answer. It lets the player back in when the server returns.
+
+  The first idea was CloudFront in front of the site with the page in S3, which would also reach people on their first visit. CloudFront itself would be free, but it needs a domain whose DNS can point to it. The free DuckDNS address can't, and this project has no budget for a domain.
 - **Logging.** Structured JSON logs via `log/slog`. Every request gets one log line with a request ID (taken from `X-Request-ID` when the client sends a safe one), route, status, duration and client IP. A WebSocket is logged once, at upgrade.
 
 ## Tech stack
@@ -422,7 +425,6 @@ LOAD_URL=http://localhost:8080 LOAD_PLAYERS=50,100,200 \
 
 ## Roadmap
 
-- An offline page for when the server is down
 - Turn a guest into a full account, delete an account, change a name
 
 The full working list is in [CLAUDE.md](CLAUDE.md#roadmap).
