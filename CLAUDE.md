@@ -98,7 +98,6 @@ Before calling a change finished:
 
 Done one part at a time, each with its own plan and PR. Don't start an item unasked. Remove it from the list when it is done.
 
-- An offline page for when the server is down: CloudFront in front of the site, showing a page from S3. The lobby redirects to `/offline.html`, which doesn't exist.
 - Login follow-ups: limit how many guests or logins one address can create; turn a guest into a full account; delete my account; change my name; send login emails through Amazon SES if Cognito's daily cap is reached.
 
 ## Gotchas
