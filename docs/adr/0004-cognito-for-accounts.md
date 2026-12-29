@@ -14,7 +14,7 @@ Guests play with one click and no Cognito account. They aren't on the leaderboar
 
 ## What we turned down
 
-- **Our own passwords.** More code, and a leak would be our fault.
+- **Our own passwords.** More code, and a leak would be our fault. It wouldn't save money either: Cognito is [free for up to 10,000 active users a month](https://aws.amazon.com/cognito/pricing/), with no end date. That is far more than we need, since even the bigger setup ([9](0009-bigger-servers-on-demand.md)) ran 450 players at once.
 - **A separate column for the Cognito ID.** The ID is already a UUID and never changes, so a second one would add nothing.
 - **Accounts only.** Someone who opens the game from a portfolio should be able to play right away.
 
